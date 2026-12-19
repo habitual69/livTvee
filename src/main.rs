@@ -84,7 +84,12 @@ fn main() {
             .with_decorations(false)
             // Transparent so the app can draw its own rounded window corners.
             .with_transparent(true)
-            .with_title("livTvee — Live TV (JioTV & Samsung TV+)"),
+            .with_title("livTvee — Live TV (JioTV & Samsung TV+)")
+            // Taskbar and Alt+Tab icon (the exe's own icon comes from build.rs).
+            .with_icon(std::sync::Arc::new(
+                eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/livtvee-256.png"))
+                    .unwrap_or_default(),
+            )),
         ..Default::default()
     };
 
