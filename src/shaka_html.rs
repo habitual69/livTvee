@@ -401,6 +401,35 @@ pub fn render_drm_player_html(
       opacity: 0;
       pointer-events: none;
     }}
+    /* Spatial consistency: the top bar leaves and returns upward, the control panel downward,
+       along the same path. Same timing and curve as the native player's spring. */
+    .hud-top, .hud-bottom {{
+      transition: opacity 0.32s cubic-bezier(0.2, 0.8, 0.2, 1),
+                  transform 0.38s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }}
+    .player-wrap.hud-hidden .hud-top {{ transform: translateY(-10px); }}
+    .player-wrap.hud-hidden .hud-bottom {{ transform: translateY(12px); }}
+    /* Feedback starts on press, not on release. */
+    .btn, .q-btn {{ transition: transform 0.32s cubic-bezier(0.2, 0.8, 0.2, 1), background 0.2s ease; }}
+    .btn:active, .q-btn:active {{ transform: scale(0.94); transition-duration: 0.08s; }}
+    @media (prefers-reduced-motion: reduce) {{
+      .hud-top, .hud-bottom {{ transition: opacity 0.2s ease; }}
+      .player-wrap.hud-hidden .hud-top, .player-wrap.hud-hidden .hud-bottom {{ transform: none; }}
+      .btn:active, .q-btn:active {{ transform: none; }}
+    }}
+    /* Reduced transparency: frosted glass becomes a solid dark panel. */
+    @media (prefers-reduced-transparency: reduce) {{
+      .hud-panel {{
+        background: rgba(22, 22, 26, 0.97);
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+      }}
+    }}
+    /* Increased contrast: a defined edge and brighter secondary text. */
+    @media (prefers-contrast: more) {{
+      .hud-panel {{ background: rgba(14, 14, 18, 0.96); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.55); }}
+      .hud-sub, .hud-clock .d {{ color: #fff; opacity: 1; }}
+    }}
 
     .live-pill {{
       display: inline-flex;

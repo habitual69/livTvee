@@ -123,6 +123,7 @@ fn action_button(
         Sense::hover()
     };
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, height), sense);
+    let rect = crate::theme::press_rect(ui.ctx(), &resp, rect);
     let hovered = enabled && !busy && resp.hovered();
     if hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -454,6 +455,7 @@ fn render_section(
     ui.label(
         RichText::new(title)
             .size(FS_TITLE + 4.0)
+            .extra_letter_spacing(crate::theme::tracking(FS_TITLE + 4.0))
             .strong()
             .family(bold())
             .color(TEXT),

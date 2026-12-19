@@ -11,14 +11,14 @@ use crate::store::AppStore;
 use crate::theme::{
     ambient_backdrop_shape, apply_shadcn_theme, bold, country_full_name, draw_animated_tv_loader,
     draw_brand_mark, draw_channel_logo_tile, draw_country_flag_badge, draw_country_flag_icon,
-    draw_hd_badge, draw_icon_at, draw_live_badge, draw_progress_bar, draw_shadcn_badge,
-    ease_in_out, ease_out, fluid, focus_amount, paint_artwork_wash, paint_focus_lift, paint_glass,
-    paint_glow_field, paint_specular, paint_square_artwork_tile, provider_subtitle, section_header,
-    semibold, system_prefs, truncate_text, Icon, ACCENT, AMBER, BG, BG_OVER_ACRYLIC, BORDER_SUBTLE,
-    CARD, CONTENT_MAX_W, DEFAULT_WASH, DIM, DIVIDER, FS_BODY, FS_DISPLAY, FS_MICRO, FS_SMALL,
-    FS_TITLE, GREEN, INK, LIVE_RED, MUTED, POPOVER, PRIMARY, R_L, R_M, SECONDARY, SP_2XL, SP_L,
-    SP_M, SP_S, SP_XL, SP_XS, SURFACE, SURFACE2, SURFACE_BRIGHT, SURFACE_LOW, SURFACE_LOWEST, TEXT,
-    TEXT2,
+    draw_hd_badge, draw_icon_at, draw_live_badge, draw_progress_bar, draw_shadcn_badge, ease_out,
+    fluid, focus_amount, paint_artwork_wash, paint_focus_lift, paint_glass, paint_glow_field,
+    paint_specular, paint_square_artwork_tile, press_amount, press_rect, provider_subtitle,
+    section_header, semibold, spring, system_prefs, tracking, truncate_text, Icon, ACCENT, AMBER,
+    BG, BG_OVER_ACRYLIC, BORDER_SUBTLE, CARD, CONTENT_MAX_W, DEFAULT_WASH, DIM, DIVIDER, FS_BODY,
+    FS_DISPLAY, FS_MICRO, FS_SMALL, FS_TITLE, GREEN, INK, LIVE_RED, MUTED, POPOVER, PRIMARY, R_L,
+    R_M, SECONDARY, SP_2XL, SP_L, SP_M, SP_S, SP_XL, SP_XS, SURFACE, SURFACE2, SURFACE_BRIGHT,
+    SURFACE_LOW, SURFACE_LOWEST, TEXT, TEXT2,
 };
 use crate::ui_guide::{
     collect_upcoming_programs, epg_cache_key, fit_galley, format_time_range, render_guide_screen,
@@ -1466,6 +1466,7 @@ impl LivTveeApp {
                     if collapsed {
                         resp = resp.on_hover_text(tip);
                     }
+                    let r = press_rect(ui.ctx(), &resp, r);
                     (r, resp)
                 };
                 let icon_x =
@@ -1919,6 +1920,7 @@ impl LivTveeApp {
                     egui::Label::new(
                         RichText::new(title)
                             .size(fluid(top_w, 500.0, 1200.0, 18.0, 22.0))
+                            .extra_letter_spacing(tracking(fluid(top_w, 500.0, 1200.0, 18.0, 22.0)))
                             .strong()
                             .family(semibold())
                             .color(TEXT),
@@ -2638,7 +2640,14 @@ impl LivTveeApp {
             } else {
                 ("Free IPTV is off", "Turn on the iptv-org catalogue or add your own M3U playlist in Settings → Sources.")
             };
-            ui.label(RichText::new(title).size(FS_TITLE).strong().family(bold()).color(TEXT));
+            ui.label(
+                RichText::new(title)
+                    .size(FS_TITLE)
+                    .extra_letter_spacing(tracking(FS_TITLE))
+                    .strong()
+                    .family(bold())
+                    .color(TEXT),
+            );
             ui.add(egui::Label::new(RichText::new(hint).size(FS_BODY).color(DIM)).wrap());
             ui.add_space(SP_S);
             if !self.loading_iptv {
@@ -4070,6 +4079,7 @@ impl LivTveeApp {
             egui::Label::new(
                 RichText::new(title)
                     .size(FS_TITLE - 1.0)
+                    .extra_letter_spacing(tracking(FS_TITLE - 1.0))
                     .strong()
                     .family(semibold())
                     .color(TEXT),
@@ -4476,19 +4486,28 @@ impl LivTveeApp {
             || popup_open
             || self.hud_last_active.elapsed().as_secs_f32() < 2.5;
 
-        let hud_alpha = ease_in_out(ctx.animate_bool_with_time(
+        // Critically damped spring: fades from wherever it is, so a quick mouse wiggle
+        // reverses smoothly instead of restarting the fade.
+        let hud_alpha = spring(
+            ctx,
             egui::Id::new(if fullscreen {
                 "hud_alpha_fs"
             } else {
                 "hud_alpha_live"
             }),
-            show_hud,
-            if system_prefs().reduce_motion {
-                0.0
-            } else {
-                0.3
-            },
-        ));
+            if show_hud { 1.0 } else { 0.0 },
+            0.3,
+        )
+        .clamp(0.0, 1.0);
+        // Enter and leave along the same path: the title row rises out of view, the control
+        // panel sinks, each moving with the fade (no movement under reduced motion).
+        let slide = if system_prefs().reduce_motion {
+            0.0
+        } else {
+            (1.0 - hud_alpha) * 12.0
+        };
+        let top_row_rect = top_row_rect.translate(egui::vec2(0.0, -slide * 0.8));
+        let bot_content_rect = bot_content_rect.translate(egui::vec2(0.0, slide));
 
         if show_hud && is_playing && !self.player.is_paused() && !hover_hud && !popup_open {
             ctx.request_repaint_after(Duration::from_millis(120));
@@ -5881,19 +5900,15 @@ impl eframe::App for LivTveeApp {
         let collapsed = self.sidebar_is_collapsed(window_w);
         // Glide between the icon rail and the full sidebar: decelerate into the resting
         // state in both directions (reversing mid-way continues from where it is).
-        let target = if collapsed { 0.0_f32 } else { 1.0 };
-        let sid = egui::Id::new("sidebar_open_p");
-        let prev: f32 = ctx.data(|d| d.get_temp(sid)).unwrap_or(target);
-        let open_p = if system_prefs().reduce_motion || (prev - target).abs() < 0.002 {
-            target
-        } else {
-            // Exponential approach: fast at first, settling softly (~0.35 s), and a reversal
-            // mid-flight simply turns around from the current position.
-            let dt = ctx.input(|i| i.stable_dt).min(0.05);
-            ctx.request_repaint();
-            prev + (target - prev) * (1.0 - (-11.0 * dt).exp())
-        };
-        ctx.data_mut(|d| d.insert_temp(sid, open_p));
+        // Spring (damping 1.0, response 0.38 s): a reversal mid-flight carries its velocity
+        // through instead of stopping dead and restarting.
+        let open_p = spring(
+            ctx,
+            egui::Id::new("sidebar_open_p"),
+            if collapsed { 0.0 } else { 1.0 },
+            0.38,
+        )
+        .clamp(0.0, 1.0);
         let side_w = egui::lerp(88.0..=fluid(window_w, 1180.0, 1920.0, 232.0, 260.0), open_p);
         egui::SidePanel::left("livtvee_sidebar")
             .resizable(false)
@@ -7039,6 +7054,7 @@ fn draw_flat_icon_btn(
     let resp = resp
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(tooltip);
+    let rect = press_rect(ui.ctx(), &resp, rect);
     let a = alpha_scale.clamp(0.0, 1.0);
     if resp.hovered() || resp.is_pointer_button_down_on() {
         let wash = if resp.is_pointer_button_down_on() {
@@ -7093,6 +7109,7 @@ fn draw_flat_pill_btn(
     let resp = resp
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(tooltip);
+    let rect = press_rect(ui.ctx(), &resp, rect);
 
     if resp.hovered() || resp.is_pointer_button_down_on() {
         let wash = if resp.is_pointer_button_down_on() {
@@ -7292,7 +7309,10 @@ pub(crate) fn clamped_label_family(
 ) {
     let mut job = egui::text::LayoutJob::single_section(
         text.to_string(),
-        egui::TextFormat::simple(egui::FontId::new(size, family), color),
+        egui::TextFormat {
+            extra_letter_spacing: tracking(size),
+            ..egui::TextFormat::simple(egui::FontId::new(size, family), color)
+        },
     );
     job.wrap.max_width = ui.available_width();
     job.wrap.max_rows = max_rows;
@@ -7356,7 +7376,7 @@ fn draw_square_channel_card_inner(
         0.0
     } else {
         art_side * 0.045 * t
-    };
+    } - art_side * 0.03 * press_amount(ui.ctx(), &resp);
     let base_art = egui::Rect::from_min_size(rect.min, egui::vec2(art_side, art_side));
     let art_rect = base_art.expand(grow);
     paint_focus_lift(ui.painter(), art_rect, R_L, t);
@@ -8049,6 +8069,7 @@ fn draw_channel_row(
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let hovered = ui.rect_contains_pointer(rect);
+    let rect = press_rect(ui.ctx(), &resp, rect);
     let radius = R_M + 2.0;
     // Glass row; focus brightens it smoothly (and selection keeps it lit).
     let t = focus_amount(ui.ctx(), resp.id, hovered || is_sel);
@@ -8278,6 +8299,7 @@ pub(crate) fn draw_filter_chip(
 
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(total_w, PILL_H), egui::Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let rect = press_rect(ui.ctx(), &resp, rect);
     let hovered = resp.hovered();
     // Active chips invert to a light pill; inactive ones sit quietly on the canvas.
     let (bg, fg, count_fg) = if active {
@@ -8349,6 +8371,7 @@ pub(crate) fn draw_icon_button(
     let width = width.max((content_w + 2.0 * (SP_M + 2.0)).ceil());
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let rect = press_rect(ui.ctx(), &resp, rect);
     let bg = if primary {
         if resp.hovered() {
             PRIMARY
@@ -8393,9 +8416,8 @@ fn draw_window_button(ui: &mut egui::Ui, kind: WindowButton, size: f32, tip: &st
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
     let resp = resp.on_hover_text(tip);
     let t = focus_amount(ui.ctx(), resp.id, resp.hovered());
-    let pressed = resp.is_pointer_button_down_on();
     let c = rect.center();
-    let radius = size * 0.5 - if pressed { 1.0 } else { 0.0 };
+    let radius = size * 0.5 * (1.0 - 0.07 * press_amount(ui.ctx(), &resp));
     let p = ui.painter();
     // Transparent at rest (the capsule behind provides the dark glass); hover fills the circle.
     let base = Color32::TRANSPARENT;
@@ -8485,6 +8507,7 @@ pub(crate) fn draw_icon_only_btn_tip(ui: &mut egui::Ui, icon: Icon, size: f32, t
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
         resp = resp.on_hover_text(tip);
     }
+    let rect = press_rect(ui.ctx(), &resp, rect);
     ui.painter().rect_filled(
         rect,
         R_M,

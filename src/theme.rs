@@ -883,12 +883,27 @@ pub fn draw_icon_at(painter: &egui::Painter, center: Pos2, size: f32, icon: Icon
 pub fn draw_brand_mark(ui: &mut Ui, size: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
     let p = ui.painter_at(rect);
+    // The app icon (assets/icon, scripts/make-icon.ps1): dark glass tile, blue TV, live dot.
+    let radius = size * 0.26;
+    p.rect_filled(rect, radius, Color32::from_rgb(28, 29, 38));
+    let lower = Rect::from_min_max(Pos2::new(rect.left(), rect.center().y), rect.max);
     p.rect_filled(
-        rect,
-        9.0,
-        Color32::from_rgba_unmultiplied(ACCENT.r(), ACCENT.g(), ACCENT.b(), 44),
+        lower,
+        egui::CornerRadius {
+            nw: 0,
+            ne: 0,
+            sw: radius as u8,
+            se: radius as u8,
+        },
+        Color32::from_rgba_premultiplied(0, 0, 0, 70),
     );
     draw_icon_at(&p, rect.center(), size * 0.62, Icon::Tv, PRIMARY);
+    let r = size * 0.62 * 0.42;
+    p.circle_filled(
+        Pos2::new(rect.center().x, rect.center().y + r * 0.15),
+        (r * 0.2).max(1.6),
+        LIVE_RED,
+    );
 }
 
 /// Shared fixed-height (19px) custom-painted pill so badges never stretch vertically inside row layouts.
@@ -1155,14 +1170,11 @@ pub fn ambient_backdrop_shape(rect: Rect, seed_str: &str, corner: f32) -> egui::
 // ---------------------------------------------------------------------------------------------
 
 /// Ease-out cubic: fast start, gentle landing (Apple-style motion).
-/// Smooth start and finish (cubic), for fades that shouldn't snap at either end.
-pub fn ease_in_out(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    if t < 0.5 {
-        4.0 * t * t * t
-    } else {
-        1.0 - (-2.0 * t + 2.0).powi(3) * 0.5
-    }
+/// Size-specific letter spacing in points, from Inter's published dynamic-metrics formula
+/// (`-0.0223 + 0.185·e^(-0.1745·size)` em): large text tightens (about -0.7 pt at 32 pt), small
+/// text opens up slightly, body text stays near zero. Apple tracks SF the same way.
+pub fn tracking(size: f32) -> f32 {
+    size * (-0.0223 + 0.185 * (-0.1745 * size).exp())
 }
 
 pub fn ease_out(t: f32) -> f32 {
@@ -1177,7 +1189,74 @@ pub fn focus_amount(ctx: &egui::Context, id: egui::Id, focused: bool) -> f32 {
     } else {
         0.22
     };
-    ease_out(ctx.animate_bool_with_time(id.with("focus_lift"), focused, secs))
+    let _ = secs; // reduced motion is handled inside `spring`
+    spring(
+        ctx,
+        id.with("focus_lift"),
+        if focused { 1.0 } else { 0.0 },
+        0.3,
+    )
+    .clamp(0.0, 1.0)
+}
+
+/// A critically damped spring (Apple's damping ratio 1.0), tuned by `response`: roughly the
+/// seconds it takes to arrive. Every frame continues from the current value *and velocity*, so
+/// re-targeting mid-flight (hover off half-way, reversing the sidebar) never jumps and never hits
+/// a velocity "brick wall". Settles without overshoot from rest. Instant under reduced motion.
+/// Steps once per frame per `id`, however many times it's called.
+pub fn spring(ctx: &egui::Context, id: egui::Id, target: f32, response: f32) -> f32 {
+    let key = id.with("spring");
+    let pass = ctx.cumulative_pass_nr();
+    let state: Option<(f32, f32, u64)> = ctx.data(|d| d.get_temp(key));
+    let (mut x, mut v) = match state {
+        Some((x, _, p)) if p == pass => return x,
+        Some((x, v, _)) => (x, v),
+        None => (target, 0.0),
+    };
+    if system_prefs().reduce_motion || response <= 0.0 {
+        x = target;
+        v = 0.0;
+    } else {
+        let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.05);
+        let w = std::f32::consts::TAU / response;
+        let d = x - target;
+        let c = v + w * d;
+        let e = (-w * dt).exp();
+        // Exact solution of x'' = -w²(x - target) - 2w x' over dt.
+        x = target + (d + c * dt) * e;
+        v = (v - w * c * dt) * e;
+        if (x - target).abs() < 1e-3 && v.abs() < 1e-2 {
+            x = target;
+            v = 0.0;
+        } else {
+            ctx.request_repaint();
+        }
+    }
+    ctx.data_mut(|dm| dm.insert_temp(key, (x, v, pass)));
+    x
+}
+
+/// Press feedback that starts on pointer-down: 0 at rest → 1 while held. Snaps in quickly and
+/// springs back gently on release.
+pub fn press_amount(ctx: &egui::Context, resp: &egui::Response) -> f32 {
+    let down = resp.is_pointer_button_down_on();
+    spring(
+        ctx,
+        resp.id.with("press"),
+        if down { 1.0 } else { 0.0 },
+        if down { 0.1 } else { 0.32 },
+    )
+    .clamp(0.0, 1.0)
+}
+
+/// `rect` shrunk a touch (to 96.5 %) while it is pressed, about its centre.
+pub fn press_rect(ctx: &egui::Context, resp: &egui::Response, rect: Rect) -> Rect {
+    let p = press_amount(ctx, resp);
+    if p <= 0.001 {
+        rect
+    } else {
+        Rect::from_center_size(rect.center(), rect.size() * (1.0 - 0.035 * p))
+    }
 }
 
 /// Windows accessibility preferences the glass look must honour.
@@ -2083,6 +2162,58 @@ pub fn truncate_text(s: &str, max_chars: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// Run `frames` egui passes at 60 fps, sampling `spring` toward `target` each frame.
+    fn run_spring(ctx: &egui::Context, target: f32, frames: usize) -> Vec<f32> {
+        let mut out = Vec::new();
+        for _ in 0..frames {
+            let input = egui::RawInput {
+                predicted_dt: 1.0 / 60.0,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                out.push(spring(ctx, egui::Id::new("t"), target, 0.3));
+            });
+        }
+        out
+    }
+
+    #[test]
+    fn spring_settles_without_overshoot_and_reverses_without_jumping() {
+        if system_prefs().reduce_motion {
+            return; // springs snap by design when Windows animations are off
+        }
+        let ctx = egui::Context::default();
+        run_spring(&ctx, 0.0, 1); // starts at rest at 0
+        let up = run_spring(&ctx, 1.0, 60);
+        assert!(
+            up.windows(2).all(|w| w[1] >= w[0] - 1e-6),
+            "monotonic from rest"
+        );
+        assert!(up.iter().all(|&x| x <= 1.0 + 1e-4), "no overshoot");
+        assert!((up.last().unwrap() - 1.0).abs() < 1e-3, "settles in ~1 s");
+
+        // Interrupt half-way: the value must continue from where it was, not restart.
+        let ctx = egui::Context::default();
+        run_spring(&ctx, 0.0, 1);
+        let mid = *run_spring(&ctx, 1.0, 6).last().unwrap();
+        assert!(mid > 0.2 && mid < 0.95, "mid-flight: {mid}");
+        let back = run_spring(&ctx, 0.0, 2);
+        assert!(
+            (back[0] - mid).abs() < 0.12,
+            "no jump on reversal: {mid} -> {}",
+            back[0]
+        );
+        let settled = *run_spring(&ctx, 0.0, 90).last().unwrap();
+        assert!(settled.abs() < 1e-3);
+    }
+
+    #[test]
+    fn tracking_tightens_large_text_and_opens_small_text() {
+        assert!(tracking(32.0) < -0.6 && tracking(32.0) > -0.8);
+        assert!(tracking(13.5).abs() < 0.1);
+        assert!(tracking(10.0) > 0.0);
+    }
+
     use super::*;
 
     #[test]
