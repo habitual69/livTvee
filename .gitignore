@@ -1,0 +1,38 @@
+# ---- Private project-planning docs (kept locally, not published) ----
+/PRD.md
+/CLAUDE.md
+/.cursorrules
+/ARCHITECTURE.md
+/SCHEMA.md
+/TASKS.md
+/superpower/
+
+# ---- Local AI-assistant settings ----
+/.claude/
+/.cursor/
+
+# ---- Rust build output ----
+/target/
+**/*.rs.bk
+*.pdb
+
+# ---- Secrets and local data (never commit) ----
+.env
+.env.*
+credentials.json
+settings.json
+device_id.txt
+*.log
+
+# ---- Editors and OS ----
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- Release packaging ----
+/dist/
+*.zip

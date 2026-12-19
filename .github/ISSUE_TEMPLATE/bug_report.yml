@@ -1,0 +1,55 @@
+name: Bug report
+description: Something doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! **Security problems go to SECURITY.md, not here.**
+        Please remove tokens, phone numbers and other personal data from anything you paste.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Samsung TV+
+        2. Play channel …
+        3. …
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: Which source?
+      options: [Samsung TV Plus, JioTV, Free IPTV (iptv-org), Custom M3U playlist, Not channel-specific]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: livTvee version
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: "Windows 11 24H2"
+  - type: input
+    id: ffmpeg
+    attributes:
+      label: ffmpeg version (`ffmpeg -version`, first line)
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: "%LOCALAPPDATA%\\livtvee\\livTvee\\data\\logs\\livtvee.log. Review it for personal data first."
+      render: text

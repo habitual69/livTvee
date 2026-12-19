@@ -1,0 +1,50 @@
+[package]
+name = "livtvee"
+version = "0.1.0"
+edition = "2021"
+description = "Windows desktop live TV player for Samsung TV Plus, JioTV and free IPTV, with a TV guide, AES-128 HLS and Widevine DRM playback"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/habitual69/livTvee"
+readme = "README.md"
+keywords = ["iptv", "live-tv", "egui", "hls", "epg"]
+categories = ["multimedia::video", "gui"]
+# A desktop application with bundled web assets, not a library: not published to crates.io.
+publish = false
+
+[dependencies]
+eframe = "0.31"
+egui = "0.31"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+tokio = { version = "1", features = ["full"] }
+axum = "0.8"
+tower-http = { version = "0.6", features = ["cors"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "cookies", "gzip", "native-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+flate2 = "1"
+base64 = "0.22"
+url = "2"
+urlencoding = "2"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4"] }
+regex = "1"
+roxmltree = "0.20"
+cpal = "0.15"
+ringbuf = "0.4"
+wry = "0.51"
+tao = "0.33"
+directories = "6"
+bytes = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+open = "5"
+raw-window-handle = "0.6"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Dwm", "Win32_Globalization", "Win32_System_Registry", "Win32_Graphics_Gdi"] }
+
+[profile.release]
+# Smaller, faster release binary; debug builds are unaffected.
+lto = "thin"
+codegen-units = 1
+strip = true
