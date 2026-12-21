@@ -1383,16 +1383,25 @@ impl AudioOutputSetup {
 }
 
 /// `ffmpeg.exe` next to livtvee.exe when present (portable installs), else `ffmpeg` on PATH.
+/// On macOS, also the Homebrew locations: apps opened from Finder don't get the shell's PATH.
 fn ffmpeg_path() -> std::path::PathBuf {
     let name = if cfg!(windows) {
         "ffmpeg.exe"
     } else {
         "ffmpeg"
     };
-    std::env::current_exe()
+    let beside_exe = std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|d| d.join(name)))
-        .filter(|p| p.is_file())
+        .and_then(|exe| exe.parent().map(|d| d.join(name)));
+    let homebrew = if cfg!(target_os = "macos") {
+        &["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"][..]
+    } else {
+        &[][..]
+    };
+    beside_exe
+        .into_iter()
+        .chain(homebrew.iter().map(std::path::PathBuf::from))
+        .find(|p| p.is_file())
         .unwrap_or_else(|| std::path::PathBuf::from("ffmpeg"))
 }
 
