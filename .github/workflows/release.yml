@@ -165,6 +165,24 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
+      - name: Release notes from CHANGELOG.md
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v h="## [$version]" '
+            index($0, h) == 1 { on = 1; next }
+            on && /^## \[/ { exit }
+            /^\[[^]]+\]: / { next }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::CHANGELOG.md has no section for $version"
+            exit 1
+          fi
+          cat notes.md
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -173,5 +191,6 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           draft: true
-          generate_release_notes: true
+          name: livTvee ${{ github.ref_name }}
+          body_path: notes.md
           files: dist/*
