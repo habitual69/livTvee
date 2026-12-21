@@ -72,7 +72,7 @@ main > section:not(.ground-inverse) .card,
 .pc-card strong { font: 500 18px/1.25 var(--font-text); }
 .pc-card > span:not(.pc-live, .pc-tag) { color: color-mix(in oklab, var(--ink) 72%, transparent); }
 .pc-live, .pc-tag { justify-self: start; font: 500 12px/1 var(--font-text); padding: 5px 8px; border-radius: 6px; }
-.pc-live { background: #e5383b; color: #fff; }
+.pc-live { background: #c62828; color: #fff; }
 .pc-live::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: #fff; vertical-align: 1px; }
 .pc-tag { background: rgb(255 255 255 / .12); color: var(--ink); }
 .pc-bar { height: 3px; margin-top: 8px; border-radius: 3px; background: rgb(255 255 255 / .16); overflow: hidden; }
@@ -192,3 +192,5 @@ main > section:not(.ground-inverse) .card,
   .dl-head { gap: var(--s-4); }
   .dl-more { flex-direction: row; gap: var(--s-3) var(--s-5); margin-top: 0; }
 }
+/* the search mock marks its selected row with a fill, not a side stripe */
+.ui-search__row.is-sel { box-shadow: none; }
