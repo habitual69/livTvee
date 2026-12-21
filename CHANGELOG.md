@@ -6,7 +6,7 @@ All notable changes to livTvee are recorded here. The format follows
 
 ## [Unreleased]
 
-## [0.1.0] - Unreleased (first public release)
+## [0.1.0] - 2026-12-21
 
 ### Added
 
@@ -24,6 +24,8 @@ All notable changes to livTvee are recorded here. The format follows
 - Apple TV–inspired frosted-glass interface with the Inter typeface, a custom title bar and window
   controls, a tvOS-style loader in both players, and a sidebar that collapses smoothly.
 - Honours Windows' Animation effects and Transparency effects settings.
+- Release builds for Windows (x64 and ARM64), macOS (universal app) and Linux (x64).
+  Protected (DRM) channels play only on Windows; on macOS and Linux livTvee says so.
 
 ### Security
 

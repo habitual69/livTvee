@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,10 +18,25 @@ env:
 
 jobs:
   check:
-    name: fmt · clippy · test · build
-    runs-on: windows-latest
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest }
+          - { name: macOS, os: macos-latest }
+          - { name: Linux, os: ubuntu-22.04 }
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Linux system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libssl-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev \
+            libxkbcommon-dev libwayland-dev
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -29,6 +45,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Formatting
+        if: runner.os == 'Windows'
         run: cargo fmt --check
 
       - name: Clippy

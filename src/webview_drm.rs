@@ -266,6 +266,13 @@ impl EmbeddedDrmWebView {
                     self.clip_children_applied = true;
                 }
                 let wry_bounds = to_wry_rect(rect);
+                if self.webview.is_none() && !cfg!(windows) {
+                    // Only WebView2 has Widevine; WebKit on macOS and Linux can't play these
+                    // channels (and on Linux a child WebView needs GTK, which eframe doesn't start).
+                    let msg = "Protected (DRM) channels play only on Windows.".to_string();
+                    self.failed = Some(msg.clone());
+                    return Err(msg);
+                }
                 if self.webview.is_none() {
                     if self.web_context.is_none() {
                         self.web_context = Some(WebContext::new(Some(webview_data_dir())));
