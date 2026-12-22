@@ -3,6 +3,7 @@ package dev.livtvee.tv.playback
 import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -12,13 +13,18 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
+import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManagerProvider
+import androidx.media3.exoplayer.drm.FrameworkMediaDrm
+import androidx.media3.exoplayer.drm.MediaDrmCallback
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import dev.livtvee.tv.core.Channel
 import dev.livtvee.tv.core.Http
 import dev.livtvee.tv.core.Provider
 import dev.livtvee.tv.core.Quality
 import kotlinx.coroutines.flow.MutableStateFlow
+import okhttp3.Interceptor
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -30,20 +36,30 @@ import kotlinx.coroutines.flow.asStateFlow
 class PlayerHost(context: Context) {
     enum class Status { Idle, Buffering, Playing, Error }
 
-    data class AudioTrack(val index: Int, val label: String, val selected: Boolean)
+    /** One audio track: [label] is the language or the stream's own name, [detail] the format. */
+    data class AudioTrack(val index: Int, val label: String, val detail: String, val selected: Boolean)
 
     data class State(
         val status: Status = Status.Idle,
         val error: String? = null,
         val audioTracks: List<AudioTrack> = emptyList(),
         val videoHeight: Int = 0,
+        /** The stream carries captions (CEA-608/708 or a subtitle track). */
+        val hasCaptions: Boolean = false,
+        val captionsOn: Boolean = false,
     )
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
-    val player: ExoPlayer = ExoPlayer.Builder(context).build().apply {
+    val player: ExoPlayer = ExoPlayer.Builder(context)
+        // Assume a fast connection at first, so Auto opens on the best variant (as the desktop
+        // does) instead of climbing up from a low one; it adapts to the real speed after that.
+        .setBandwidthMeter(DefaultBandwidthMeter.Builder(context).setInitialBitrateEstimate(INITIAL_BITRATE).build())
+        .build().apply {
         playWhenReady = true
+        // Captions start off, as on the desktop; the HUD button turns them on.
+        trackSelectionParameters = trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
         addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) = publish()
             override fun onIsPlayingChanged(isPlaying: Boolean) = publish()
@@ -73,6 +89,8 @@ class PlayerHost(context: Context) {
         _state.value = _state.value.copy(
             status = status,
             error = if (status == Status.Error) _state.value.error else null,
+            hasCaptions = p.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT },
+            captionsOn = C.TRACK_TYPE_TEXT !in p.trackSelectionParameters.disabledTrackTypes,
             audioTracks = audioTracks(),
             videoHeight = p.videoSize.height,
         )
@@ -111,6 +129,40 @@ class PlayerHost(context: Context) {
         player.play()
     }
 
+    /**
+     * Starts a JioTV stream: [interceptor] adds the channel's headers and token to every request,
+     * and [drm] fetches licences for protected (DASH) channels.
+     */
+    fun playJio(channel: Channel, url: String, dash: Boolean, interceptor: Interceptor, drm: MediaDrmCallback?, quality: Quality) {
+        val client = Http.client.newBuilder().addInterceptor(interceptor).build()
+        val dataSource = OkHttpDataSource.Factory(client)
+        val factory = DefaultMediaSourceFactory(dataSource)
+        if (drm != null) {
+            val manager = DefaultDrmSessionManager.Builder()
+                .setUuidAndExoMediaDrmProvider(C.WIDEVINE_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
+                .build(drm)
+            factory.setDrmSessionManagerProvider { manager }
+        }
+        val item = MediaItem.Builder()
+            .setUri(url)
+            .setMediaId(channel.id)
+            .setMimeType(if (dash) MimeTypes.APPLICATION_MPD else MimeTypes.APPLICATION_M3U8)
+            .apply { if (drm != null) setDrmConfiguration(MediaItem.DrmConfiguration.Builder(C.WIDEVINE_UUID).build()) }
+            .build()
+        _state.value = State(status = Status.Buffering)
+        player.stop()
+        applyQuality(quality)
+        player.setMediaSource(factory.createMediaSource(item))
+        player.prepare()
+        player.play()
+    }
+
+    /** Shows [message] in the player, for a stream that couldn't be started at all. */
+    fun showError(message: String) {
+        player.stop()
+        _state.value = State(status = Status.Error, error = message)
+    }
+
     /** Shows the tuning state while the stream URL is being resolved. */
     fun showTuning() {
         player.stop()
@@ -131,10 +183,16 @@ class PlayerHost(context: Context) {
 
     fun release() = player.release()
 
-    /** Auto lets the player adapt; the others cap or pin the variant like the desktop app. */
+    /**
+     * The desktop's quality rules. High pins the best variant; Auto starts there (see the
+     * bandwidth estimate above) and steps down only when the connection can't keep up.
+     * Media3 would otherwise never pick a variant larger than the screen, so a 720p TV (or the
+     * emulator) never got 1080p: that limit is off, as on the desktop.
+     */
     fun applyQuality(quality: Quality) {
         val b = player.trackSelectionParameters.buildUpon()
             .clearVideoSizeConstraints()
+            .clearViewportSizeConstraints()
             .setForceHighestSupportedBitrate(false)
             .setForceLowestBitrate(false)
         when (quality) {
@@ -148,10 +206,48 @@ class PlayerHost(context: Context) {
 
     private fun audioGroups() = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.isSupported }
 
-    private fun audioTracks(): List<AudioTrack> = audioGroups().mapIndexed { i, g ->
-        val f = g.getTrackFormat(0)
+    /**
+     * The audio choices, one per language and format. DASH streams (JioTV, Sony) often list the
+     * same commentary at two or three bitrates as separate tracks; those merge into one entry,
+     * which plays the best of them. [AudioTrack.index] is that track's place in [audioGroups].
+     */
+    private fun audioTracks(): List<AudioTrack> {
+        val groups = audioGroups()
+        val choices = groups.mapIndexed { i, g -> Triple(i, g, describe(g.getTrackFormat(0), i)) }
+        return choices.groupBy { it.third }.values.map { same ->
+            val best = same.maxBy { (_, g, _) -> g.getTrackFormat(0).bitrate }
+            val (label, detail) = best.third
+            AudioTrack(best.first, label, detail, same.any { (_, g, _) -> g.isSelected })
+        }
+    }
+
+    /** A track's name ("Hindi", the stream's own label) and format ("Stereo · AAC"). */
+    private fun describe(f: Format, i: Int): Pair<String, String> {
         val lang = f.language?.let { java.util.Locale.forLanguageTag(it).displayLanguage }?.takeIf { it.isNotBlank() && it != "und" }
-        AudioTrack(i, f.label ?: lang ?: "Track ${i + 1}", g.isSelected)
+        // Streams often name tracks with a bare code ("hin"); show the language instead.
+        val label = f.label?.takeIf { it.isNotBlank() && it.length > 3 } ?: lang ?: f.label ?: "Track ${i + 1}"
+        val channels = when (f.channelCount) {
+            1 -> "Mono"
+            2 -> "Stereo"
+            6 -> "5.1"
+            8 -> "7.1"
+            Format.NO_VALUE -> null
+            else -> "${f.channelCount} channels"
+        }
+        val codec = when (f.sampleMimeType) {
+            MimeTypes.AUDIO_AC3 -> "Dolby Digital"
+            MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_E_AC3_JOC -> "Dolby Digital Plus"
+            MimeTypes.AUDIO_AAC -> "AAC"
+            else -> null
+        }
+        return label to listOfNotNull(channels, codec).joinToString(" · ")
+    }
+
+    fun setCaptions(on: Boolean) {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !on)
+            .build()
+        publish()
     }
 
     fun selectAudio(index: Int) {
@@ -162,6 +258,8 @@ class PlayerHost(context: Context) {
     }
 
     companion object {
+        private const val INITIAL_BITRATE = 25_000_000L
+
         /** The desktop app's routing (`play_channel` in ui.rs), as MIME hints for Media3. */
         fun mimeTypeFor(ch: Channel, resolvedUrl: String? = null): String? {
             val path = (resolvedUrl ?: ch.streamUrl).substringBefore('?').lowercase()

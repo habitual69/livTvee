@@ -4,30 +4,80 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.livtvee.tv.core.AppSettings
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import dev.livtvee.tv.core.Channel
+import dev.livtvee.tv.core.CredentialStore
+import dev.livtvee.tv.core.JioCredentials
+import dev.livtvee.tv.core.CustomPlaylist
 import dev.livtvee.tv.core.EpgProgram
 import dev.livtvee.tv.core.Http
 import dev.livtvee.tv.core.Provider
 import dev.livtvee.tv.core.Quality
+import dev.livtvee.tv.core.Reminder
 import dev.livtvee.tv.core.Store
+import dev.livtvee.tv.playback.JioDrmCallback
+import dev.livtvee.tv.playback.JioInterceptor
 import dev.livtvee.tv.playback.PlayerHost
+import dev.livtvee.tv.providers.jiotv.HdneaCache
+import dev.livtvee.tv.providers.jiotv.JioApi
+import dev.livtvee.tv.providers.jiotv.JioAuth
+import dev.livtvee.tv.providers.jiotv.JioTokenStore
+import dev.livtvee.tv.providers.jiotv.SESSION_ENDED_MSG
+import dev.livtvee.tv.providers.jiotv.VerifyOtpOutcome
 import dev.livtvee.tv.providers.IptvOrg
 import dev.livtvee.tv.providers.Samsung
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.DateFormat
+import java.util.Date
 import java.util.Locale
 
 /** The app's state and actions: the Android side of the desktop `LivTveeApp` + `UiMsg`. */
 class AppViewModel(app: Application) : AndroidViewModel(app) {
-    enum class Screen { Home, Player }
+    /** Pages in the side menu (the desktop app's tabs). */
+    enum class Page(val label: String) {
+        Home("Home"),
+        Guide("Guide"),
+        Search("Search"),
+        JioTv("JioTV"),
+        Samsung("Samsung TV+"),
+        Iptv("Free IPTV"),
+        Hd("HD channels"),
+        Favourites("Favourites"),
+        Settings("Settings"),
+    }
+
+    /** Sleep timer choices, in the order the button cycles through them (`SLEEP_CYCLE`). */
+    sealed interface Sleep {
+        data object Off : Sleep
+        data class Minutes(val minutes: Int) : Sleep
+        data object EndOfProgramme : Sleep
+
+        companion object {
+            val cycle: List<Sleep> = listOf(Off, Minutes(15), Minutes(30), Minutes(60), Minutes(90), EndOfProgramme)
+        }
+    }
+
+    /** A notice in the corner, optionally with one button. */
+    data class Notice(
+        val title: String,
+        val message: String,
+        val actionLabel: String? = null,
+        val action: (() -> Unit)? = null,
+        val seconds: Int = 4,
+        val id: Long = System.nanoTime(),
+    )
 
     data class Sources(
         val samsung: List<Channel> = emptyList(),
@@ -35,14 +85,45 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val samsungRegions: List<Pair<String, String>> = emptyList(),
         val iptv: List<Channel> = emptyList(),
         val iptvCountries: List<Pair<String, String>> = emptyList(),
+        val iptvWarnings: List<String> = emptyList(),
         val loadingSamsung: Boolean = true,
         val loadingIptv: Boolean = true,
+        val jio: List<Channel> = emptyList(),
+        val loadingJio: Boolean = false,
     ) {
-        val all: List<Channel> get() = samsung + iptv
+        val all: List<Channel> get() = jio + samsung + iptv
     }
+
+    /** Where the JioTV sign-in is: number, then code, then (sometimes) the device limit. */
+    data class JioSignIn(
+        val phone: String = "",
+        val otpSent: Boolean = false,
+        val deviceLimit: Boolean = false,
+        val busy: Boolean = false,
+        /** A line under the form; [ok] colours it green. */
+        val message: String? = null,
+        val ok: Boolean = false,
+    )
 
     private val store = Store(app.filesDir)
     val player = PlayerHost(app)
+    private val reminders = ReminderScheduler(app)
+
+    // JioTV: tokens encrypted on the device; per-channel CDN tokens for the player.
+    private val jioStore = CredentialStore(app.filesDir)
+    val jioAuth = JioAuth(
+        object : JioTokenStore {
+            override fun load() = jioStore.load()
+            override fun save(c: JioCredentials) = jioStore.save(c)
+            override fun clear() = jioStore.clear()
+        },
+        store.deviceId(),
+    )
+    private val jioApi = JioApi(jioAuth)
+    private val jioTokens = HdneaCache()
+
+    private val _jioSignIn = MutableStateFlow(JioSignIn())
+    val jioSignIn: StateFlow<JioSignIn> = _jioSignIn.asStateFlow()
 
     /** The TV's country ("IN"), used to put local channels first. */
     val homeCountry: String = Locale.getDefault().country.uppercase()
@@ -56,31 +137,186 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _epg = MutableStateFlow<Map<String, List<EpgProgram>>>(emptyMap())
     val epg: StateFlow<Map<String, List<EpgProgram>>> = _epg.asStateFlow()
 
-    private val _screen = MutableStateFlow(Screen.Home)
-    val screen: StateFlow<Screen> = _screen.asStateFlow()
+    private val _page = MutableStateFlow(Page.Home)
+    val page: StateFlow<Page> = _page.asStateFlow()
+
+    private val _playerOpen = MutableStateFlow(false)
+    val playerOpen: StateFlow<Boolean> = _playerOpen.asStateFlow()
 
     private val _current = MutableStateFlow<Channel?>(null)
     val current: StateFlow<Channel?> = _current.asStateFlow()
 
-    private val _toast = MutableStateFlow<String?>(null)
-    val toast: StateFlow<String?> = _toast.asStateFlow()
+    private val _notice = MutableStateFlow<Notice?>(null)
+    val notice: StateFlow<Notice?> = _notice.asStateFlow()
 
     /** Digits typed on the remote ("CH 12"), tuned 1.5 s after the last one. */
     private val _digits = MutableStateFlow("")
     val digits: StateFlow<String> = _digits.asStateFlow()
+
+    private val _sleep = MutableStateFlow<Sleep>(Sleep.Off)
+    val sleep: StateFlow<Sleep> = _sleep.asStateFlow()
+
+    /** When the sleep timer stops playback (epoch ms), or null. */
+    private val _sleepAt = MutableStateFlow<Long?>(null)
+    val sleepAt: StateFlow<Long?> = _sleepAt.asStateFlow()
+
     private var digitsJob: Job? = null
-    private var toastJob: Job? = null
+    private var noticeJob: Job? = null
+    private var playJob: Job? = null
+    private var iptvJob: Job? = null
+    private var sleepJob: Job? = null
 
     init {
         refresh()
+        startReminderTicker()
+        val s = _settings.value
+        if (s.resumeLastOnLaunch) s.lastChannelId?.let(::playWhenLoaded)
     }
 
+    // ---- sources -----------------------------------------------------------------------
+
     fun refresh() {
+        loadJio()
         loadSamsung()
         loadIptv()
     }
 
-    private fun iptvCountries(s: AppSettings): List<String> =
+    // ---- JioTV -------------------------------------------------------------------------
+
+    val jioSignedIn: Boolean get() = jioAuth.isLoggedIn
+
+    private fun loadJio() {
+        if (!jioAuth.isLoggedIn) {
+            _sources.update { it.copy(jio = emptyList(), loadingJio = false) }
+            return
+        }
+        viewModelScope.launch {
+            _sources.update { it.copy(loadingJio = true) }
+            jioApi.fetchChannels()
+                .onSuccess { list ->
+                    _sources.update { it.copy(jio = list, loadingJio = false) }
+                    // Guides for the first channels; the rest load when a channel is played.
+                    list.take(JIO_EPG_PREFETCH).chunked(6).forEach { batch ->
+                        batch.map { ch -> async { ch.id to jioApi.fetchEpg(ch.rawId) } }.awaitAll()
+                            .let { mergeEpg(it.toMap()) }
+                    }
+                }
+                .onFailure { e ->
+                    _sources.update { it.copy(loadingJio = false) }
+                    showNotice("JioTV didn't load", e.message ?: "Try again in a moment.")
+                }
+            checkJioRevoked()
+        }
+    }
+
+    /** When JioTV has ended the session (signed in elsewhere), say so once and drop its channels. */
+    private fun checkJioRevoked() {
+        if (jioAuth.takeSessionRevoked()) {
+            _sources.update { it.copy(jio = emptyList()) }
+            showNotice("Signed out of JioTV", SESSION_ENDED_MSG)
+        }
+    }
+
+    fun jioPhoneChanged(phone: String) = _jioSignIn.update { it.copy(phone = phone.filter(Char::isDigit).take(10), message = null) }
+
+    fun jioSendOtp() {
+        val phone = _jioSignIn.value.phone
+        if (phone.length != 10) {
+            _jioSignIn.update { it.copy(message = "Enter the 10-digit Jio number.", ok = false) }
+            return
+        }
+        _jioSignIn.update { it.copy(busy = true, message = null) }
+        viewModelScope.launch {
+            jioAuth.sendOtp(phone)
+                .onSuccess { _jioSignIn.update { it.copy(busy = false, otpSent = true, deviceLimit = false, message = "Code sent by SMS.", ok = true) } }
+                .onFailure { e -> _jioSignIn.update { it.copy(busy = false, message = e.message, ok = false) } }
+        }
+    }
+
+    fun jioVerifyOtp(otp: String) {
+        val code = otp.filter(Char::isDigit)
+        if (code.length != 6) {
+            _jioSignIn.update { it.copy(message = "Enter the 6-digit code from the SMS.", ok = false) }
+            return
+        }
+        _jioSignIn.update { it.copy(busy = true, message = null) }
+        viewModelScope.launch {
+            jioAuth.verifyOtp(_jioSignIn.value.phone, code)
+                .onSuccess { outcome ->
+                    when (outcome) {
+                        is VerifyOtpOutcome.Success -> jioSignedInDone()
+                        VerifyOtpOutcome.DeviceLimit -> _jioSignIn.update {
+                            it.copy(busy = false, deviceLimit = true, message = "Too many devices are signed in to this account. Sign out of the others to continue here.", ok = false)
+                        }
+                    }
+                }
+                .onFailure { e -> _jioSignIn.update { it.copy(busy = false, message = e.message, ok = false) } }
+        }
+    }
+
+    fun jioExpireOtherDevices() {
+        _jioSignIn.update { it.copy(busy = true, message = null) }
+        viewModelScope.launch {
+            jioAuth.expireOtherDevicesAndFinish()
+                .onSuccess { jioSignedInDone() }
+                .onFailure { e -> _jioSignIn.update { it.copy(busy = false, message = e.message, ok = false) } }
+        }
+    }
+
+    fun jioChangeNumber() = _jioSignIn.update { JioSignIn(phone = it.phone) }
+
+    private fun jioSignedInDone() {
+        _jioSignIn.value = JioSignIn()
+        showNotice("Signed in to JioTV", "Loading your channels…")
+        loadJio()
+    }
+
+    fun jioSignOut() {
+        viewModelScope.launch {
+            jioAuth.logout()
+            jioTokens.clear()
+            _sources.update { it.copy(jio = emptyList()) }
+            _jioSignIn.value = JioSignIn()
+            showNotice("Signed out of JioTV", "")
+        }
+    }
+
+    private fun playJio(channel: Channel, quality: Quality) {
+        player.showTuning()
+        playJob = viewModelScope.launch {
+            val live = jioApi.getLiveUrl(channel.rawId).getOrElse { e ->
+                checkJioRevoked()
+                if (_current.value?.id == channel.id) player.showError(e.message ?: "This channel isn't playing right now.")
+                return@launch
+            }
+            if (_current.value?.id != channel.id) return@launch
+            live.hdnea.takeIf { it.isNotEmpty() }?.let { jioTokens.set(channel.rawId, it) }
+            val dash = live.wantsDash(quality)
+            val url = if (dash) live.selectBestMpd(quality) else live.selectBestHls(quality)
+            if (url.isEmpty()) {
+                player.showError("JioTV didn't send a stream for this channel.")
+                return@launch
+            }
+            val interceptor = JioInterceptor({ jioAuth.credentials.value }, channel.rawId, url, dash, jioTokens)
+            val drm = if (dash && live.licenseUrl.isNotEmpty()) {
+                JioDrmCallback(
+                    jioApi,
+                    live.licenseUrl,
+                    url,
+                    channel.rawId,
+                    { jioTokens.effective(channel.rawId, url) },
+                    OkHttpDataSource.Factory(Http.client),
+                )
+            } else {
+                null
+            }
+            player.playJio(channel, url, dash, interceptor, drm, quality)
+            if (_epg.value[channel.id].isNullOrEmpty()) mergeEpg(mapOf(channel.id to jioApi.fetchEpg(channel.rawId)))
+        }
+    }
+
+    /** Countries the free channels load for; by default the TV's own. */
+    fun iptvCountries(s: AppSettings = _settings.value): List<String> =
         s.iptvCountries ?: listOfNotNull(homeCountry.takeIf { it.length == 2 })
 
     private fun loadSamsung() = viewModelScope.launch {
@@ -99,24 +335,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         } catch (e: Exception) {
             _sources.update { it.copy(loadingSamsung = false) }
-            showToast("Samsung TV Plus didn't load: ${Http.describe(e)}.")
+            showNotice("Samsung TV Plus didn't load", "${Http.describe(e).replaceFirstChar { it.uppercase() }}.")
         }
     }
 
-    private fun loadIptv() = viewModelScope.launch {
-        val s = _settings.value
-        _sources.update { it.copy(loadingIptv = true) }
-        val dir = getApplication<Application>().cacheDir
-        val countries = iptvCountries(s)
-        val cat = IptvOrg.fetchCatalog(IptvOrg.Request(s.iptvEnabled, countries, s.iptvHideNsfw, s.customPlaylists, dir))
-        _sources.update { it.copy(iptv = cat.channels, iptvCountries = cat.countries, loadingIptv = false) }
-        mergeEpg(cat.epg)
-        if (cat.warnings.isNotEmpty() && cat.channels.isEmpty()) showToast("Free channels didn't load: ${cat.warnings.first()}.")
-        if (s.iptvEnabled && (s.iptvGuideAuto || s.iptvGuideUrls.isNotEmpty())) {
-            // A guide that fails only leaves channels without schedules.
-            runCatching {
-                IptvOrg.fetchGuide(IptvOrg.GuideRequest(s.iptvGuideAuto, countries, s.iptvGuideUrls, dir), cat.guideIndex)
-            }.onSuccess { mergeEpg(it.epg) }
+    private fun loadIptv() {
+        iptvJob?.cancel()
+        iptvJob = viewModelScope.launch {
+            val s = _settings.value
+            _sources.update { it.copy(loadingIptv = true) }
+            val dir = getApplication<Application>().cacheDir
+            val countries = iptvCountries(s)
+            val cat = IptvOrg.fetchCatalog(IptvOrg.Request(s.iptvEnabled, countries, s.iptvHideNsfw, s.customPlaylists, dir))
+            _sources.update {
+                it.copy(iptv = cat.channels, iptvCountries = cat.countries, iptvWarnings = cat.warnings, loadingIptv = false)
+            }
+            mergeEpg(cat.epg)
+            if (s.iptvEnabled && (s.iptvGuideAuto || s.iptvGuideUrls.isNotEmpty())) {
+                // A guide that fails only leaves channels without schedules.
+                runCatching {
+                    IptvOrg.fetchGuide(IptvOrg.GuideRequest(s.iptvGuideAuto, countries, s.iptvGuideUrls, dir), cat.guideIndex)
+                }.onSuccess { mergeEpg(it.epg) }
+            }
         }
     }
 
@@ -132,16 +372,47 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return if (i < 0) null to list.firstOrNull { it.startMs > nowMs } else list[i] to list.getOrNull(i + 1)
     }
 
-    // ---- playback ----------------------------------------------------------------------
+    fun channelsFor(page: Page): List<Channel> {
+        val s = _sources.value
+        return when (page) {
+            Page.JioTv -> s.jio
+            Page.Samsung -> s.samsung
+            Page.Iptv -> s.iptv
+            Page.Hd -> s.all.filter { it.isHd }
+            Page.Favourites -> channelsById(_settings.value.favorites)
+            else -> emptyList()
+        }
+    }
 
-    private var playJob: Job? = null
+    /** Readable names for region codes: Samsung regions and iptv-org countries. */
+    fun regionName(code: String): String {
+        val s = _sources.value
+        return s.samsungRegions.firstOrNull { it.first.equals(code, ignoreCase = true) }?.second
+            ?: s.iptvCountries.firstOrNull { it.first.equals(code, ignoreCase = true) }?.second
+            ?: code
+    }
+
+    fun channelsById(ids: List<String>): List<Channel> {
+        val byId = _sources.value.all.associateBy { it.id }
+        return ids.mapNotNull(byId::get)
+    }
+
+    // ---- navigation --------------------------------------------------------------------
+
+    fun open(page: Page) {
+        _page.value = page
+    }
+
+    // ---- playback ----------------------------------------------------------------------
 
     fun play(channel: Channel) {
         _current.value = channel
-        _screen.value = Screen.Player
+        _playerOpen.value = true
         val quality = _settings.value.preferredQuality
         playJob?.cancel()
-        if (channel.provider == Provider.SamsungTvPlus) {
+        if (channel.provider == Provider.JioTv) {
+            playJio(channel, quality)
+        } else if (channel.provider == Provider.SamsungTvPlus) {
             val headers = Samsung.streamHeaders(_sources.value.samsungHeaders)
             player.showTuning()
             playJob = viewModelScope.launch {
@@ -157,20 +428,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 lastChannelId = channel.id,
             )
         }
+        if (_sleep.value == Sleep.EndOfProgramme) setSleep(Sleep.EndOfProgramme)
     }
 
     /** Plays [channelId] as soon as the catalogue that has it loads (debug autoplay, resume on launch). */
     fun playWhenLoaded(channelId: String) {
         viewModelScope.launch {
-            val ch = sources.first { s -> s.all.any { it.id == channelId } || (!s.loadingSamsung && !s.loadingIptv) }
+            val ch = sources.first { s -> s.all.any { it.id == channelId } || (!s.loadingSamsung && !s.loadingIptv && !s.loadingJio) }
                 .all.firstOrNull { it.id == channelId }
-            if (ch != null) play(ch) else showToast("Channel $channelId isn't in any loaded list.")
+            if (ch != null) play(ch) else showNotice("Channel not found", "It isn't in any channel list that loaded.")
         }
     }
 
     fun closePlayer() {
+        playJob?.cancel()
         player.stop()
-        _screen.value = Screen.Home
+        _playerOpen.value = false
     }
 
     /** Channel up/down within the current channel's provider list. */
@@ -179,7 +452,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val list = when (cur.provider) {
             Provider.SamsungTvPlus -> _sources.value.samsung
             Provider.Iptv -> _sources.value.iptv
-            Provider.JioTv -> emptyList()
+            Provider.JioTv -> _sources.value.jio
         }.ifEmpty { return }
         val i = list.indexOfFirst { it.id == cur.id }
         play(list[Math.floorMod((if (i < 0) 0 else i) + step, list.size)])
@@ -198,10 +471,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun playNumber(n: Int) {
-        val prefer = _current.value?.provider ?: Provider.SamsungTvPlus
+        val prefer = _current.value?.provider ?: when (_page.value) {
+            Page.Iptv -> Provider.Iptv
+            Page.JioTv -> Provider.JioTv
+            else -> Provider.SamsungTvPlus
+        }
         val all = _sources.value.all
         val found = all.firstOrNull { it.provider == prefer && it.channelNo == n } ?: all.firstOrNull { it.channelNo == n }
-        if (found != null) play(found) else showToast("No channel $n.")
+        if (found != null) play(found) else showNotice("No channel $n", "No loaded channel has that number.")
     }
 
     fun setQuality(q: Quality) {
@@ -209,28 +486,142 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         player.applyQuality(q)
     }
 
-    // ---- library -----------------------------------------------------------------------
+    // ---- sleep timer -------------------------------------------------------------------
+
+    fun cycleSleep() {
+        val i = Sleep.cycle.indexOf(_sleep.value)
+        setSleep(Sleep.cycle[(i + 1) % Sleep.cycle.size])
+    }
+
+    fun setSleep(choice: Sleep) {
+        _sleep.value = choice
+        sleepJob?.cancel()
+        val now = System.currentTimeMillis()
+        val at = when (choice) {
+            Sleep.Off -> null
+            is Sleep.Minutes -> now + choice.minutes * 60_000L
+            Sleep.EndOfProgramme -> _current.value?.let { nowAndNext(it.id).first?.endMs }
+        }
+        if (choice == Sleep.EndOfProgramme && at == null) {
+            showNotice("Sleep timer", "This channel has no guide, so pick a number of minutes.")
+        }
+        _sleepAt.value = at
+        if (at == null) return
+        sleepJob = viewModelScope.launch {
+            val warnAt = at - 60_000
+            if (System.currentTimeMillis() < warnAt) delay(warnAt - System.currentTimeMillis())
+            showNotice("Sleep timer", "Playback stops in one minute.", "Keep watching", { setSleep(Sleep.Off) }, seconds = 60)
+            delay((at - System.currentTimeMillis()).coerceAtLeast(0))
+            _sleep.value = Sleep.Off
+            _sleepAt.value = null
+            if (_playerOpen.value) {
+                closePlayer()
+                showNotice("Sleep timer", "Playback stopped.")
+            }
+        }
+    }
+
+    // ---- reminders ---------------------------------------------------------------------
+
+    fun hasReminder(channelId: String, startMs: Long) =
+        _settings.value.reminders.any { it.channelId == channelId && it.startMs == startMs }
+
+    fun toggleReminder(ch: Channel, prog: EpgProgram) {
+        if (hasReminder(ch.id, prog.startMs)) {
+            val r = _settings.value.reminders.first { it.channelId == ch.id && it.startMs == prog.startMs }
+            updateSettings { s -> s.copy(reminders = s.reminders - r) }
+            reminders.cancel(r)
+            showNotice("Reminder removed", prog.title)
+            return
+        }
+        if (prog.startMs <= System.currentTimeMillis()) return
+        val r = Reminder(ch.id, ch.name, prog.title, prog.startMs)
+        updateSettings { s -> s.copy(reminders = (s.reminders + r).sortedBy { it.startMs }) }
+        reminders.schedule(r)
+        val whenText = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(prog.startMs))
+        showNotice("Reminder set", "${prog.title} on ${ch.name}, $whenText.")
+    }
+
+    fun removeReminder(r: Reminder) {
+        updateSettings { s -> s.copy(reminders = s.reminders - r) }
+        reminders.cancel(r)
+    }
+
+    /**
+     * While the app is open, raise reminders whose programme starts within a minute (or started
+     * up to 10 minutes ago), then forget them. The system alarm covers the app being closed.
+     */
+    private fun startReminderTicker() = viewModelScope.launch {
+        while (isActive) {
+            val now = System.currentTimeMillis()
+            val due = _settings.value.reminders.firstOrNull { it.startMs <= now + 60_000 }
+            if (due != null) {
+                updateSettings { s -> s.copy(reminders = s.reminders - due) }
+                reminders.cancel(due)
+                if (due.startMs >= now - 10 * 60_000) {
+                    val starts = if (due.startMs > now) "starts in a minute" else "has started"
+                    showNotice(
+                        "Reminder",
+                        "${due.title} $starts on ${due.channelName}.",
+                        "Watch now",
+                        { playWhenLoaded(due.channelId) },
+                        seconds = 120,
+                    )
+                }
+                continue
+            }
+            delay(15_000)
+        }
+    }
+
+    // ---- library and settings ----------------------------------------------------------
 
     fun isFavorite(id: String) = id in _settings.value.favorites
 
     fun toggleFavorite(ch: Channel) {
         val adding = ch.id !in _settings.value.favorites
         updateSettings { s -> s.copy(favorites = if (adding) s.favorites + ch.id else s.favorites - ch.id) }
-        showToast(if (adding) "Added ${ch.name} to Favourites." else "Removed ${ch.name} from Favourites.")
+        showNotice(if (adding) "Added to Favourites" else "Removed from Favourites", ch.name)
     }
 
-    fun channelsById(ids: List<String>): List<Channel> {
-        val byId = _sources.value.all.associateBy { it.id }
-        return ids.mapNotNull(byId::get)
+    fun clearFavorites() = updateSettings { it.copy(favorites = emptyList()) }.also { showNotice("Favourites cleared", "") }
+    fun clearRecents() = updateSettings { it.copy(recent = emptyList()) }.also { showNotice("Recently watched cleared", "") }
+    fun clearReminders() {
+        _settings.value.reminders.forEach(reminders::cancel)
+        updateSettings { it.copy(reminders = emptyList()) }
+        showNotice("Reminders cleared", "")
     }
 
-    fun showToast(text: String) {
-        _toast.value = text
-        toastJob?.cancel()
-        toastJob = viewModelScope.launch {
-            delay(3500)
-            _toast.value = null
+    fun setResumeLast(on: Boolean) = updateSettings { it.copy(resumeLastOnLaunch = on) }
+
+    /** Changes that alter the free channel list reload it. */
+    fun updateIptv(change: (AppSettings) -> AppSettings) {
+        updateSettings(change)
+        loadIptv()
+    }
+
+    fun addPlaylist(name: String, url: String, guide: String?) = updateIptv { s ->
+        s.copy(customPlaylists = s.customPlaylists + CustomPlaylist(name.ifBlank { "My playlist" }, url.trim(), guide?.trim()?.ifBlank { null }))
+    }
+
+    fun showNotice(
+        title: String,
+        message: String,
+        actionLabel: String? = null,
+        action: (() -> Unit)? = null,
+        seconds: Int = 4,
+    ) {
+        val n = Notice(title, message, actionLabel, action, seconds)
+        _notice.value = n
+        noticeJob?.cancel()
+        noticeJob = viewModelScope.launch {
+            delay(seconds * 1000L)
+            if (_notice.value?.id == n.id) _notice.value = null
         }
+    }
+
+    fun dismissNotice() {
+        _notice.value = null
     }
 
     private fun updateSettings(change: (AppSettings) -> AppSettings) {
@@ -243,3 +634,5 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         player.release()
     }
 }
+
+private const val JIO_EPG_PREFETCH = 36

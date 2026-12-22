@@ -11,17 +11,18 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,16 +52,24 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.Button
-import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import coil3.compose.AsyncImage
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.Icons
+import androidx.tv.material3.Icon
+import androidx.tv.material3.LocalContentColor
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Surface
+import androidx.compose.ui.window.Dialog
+import dev.livtvee.tv.ui.components.ChannelArt
 import dev.livtvee.tv.app.AppViewModel
 import dev.livtvee.tv.core.Channel
 import dev.livtvee.tv.core.EpgProgram
 import dev.livtvee.tv.core.Quality
 import dev.livtvee.tv.playback.PlayerHost
 import dev.livtvee.tv.ui.components.ActivityIndicator
+import dev.livtvee.tv.ui.components.hudButtonColors
 import dev.livtvee.tv.ui.components.tryFocus
 import dev.livtvee.tv.ui.theme.Tok
 import dev.livtvee.tv.ui.theme.motionMs
@@ -82,10 +91,13 @@ fun PlayerScreen(vm: AppViewModel) {
     val state by vm.player.state.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     vm.epg.collectAsStateWithLifecycle().value // recompose when the guide arrives
+    val sleep by vm.sleep.collectAsStateWithLifecycle()
+    val sleepAt by vm.sleepAt.collectAsStateWithLifecycle()
 
     var hud by remember { mutableStateOf(true) }
     var poke by remember { mutableIntStateOf(0) }
     var fill by remember { mutableStateOf(false) }
+    var audioMenu by remember { mutableStateOf(false) }
     val rootFocus = remember { FocusRequester() }
     val hudFocus = remember { FocusRequester() }
 
@@ -94,8 +106,9 @@ fun PlayerScreen(vm: AppViewModel) {
         hud = true
         poke++
     }
-    LaunchedEffect(hud, poke) {
-        if (hud) {
+    LaunchedEffect(hud, poke, audioMenu) {
+        // The HUD stays while the audio list is open.
+        if (hud && !audioMenu) {
             delay(6000)
             hud = false
         }
@@ -167,24 +180,48 @@ fun PlayerScreen(vm: AppViewModel) {
                     favorite = ch.id in settings.favorites,
                     fill = fill,
                     firstButton = hudFocus,
-                    onAudio = { idx -> vm.player.selectAudio(idx) },
+                    onAudio = { audioMenu = true },
                     onQuality = { vm.setQuality(it) },
                     onFill = { fill = !fill },
                     onFavorite = { vm.toggleFavorite(ch) },
+                    sleepLabel = sleepLabel(sleep, sleepAt),
+                    onSleep = vm::cycleSleep,
+                    onCaptions = { vm.player.setCaptions(!state.captionsOn) },
                 )
             }
         }
+    }
+
+    if (audioMenu && state.audioTracks.size > 1) {
+        AudioPicker(
+            tracks = state.audioTracks,
+            onPick = { idx ->
+                vm.player.selectAudio(idx)
+                audioMenu = false
+                poke++
+            },
+            onDismiss = {
+                audioMenu = false
+                poke++
+            },
+        )
     }
 }
 
 private fun AppViewModel.retryOrNothing() = player.retry()
 
+/** "Sleep: Off", then the minutes left once a timer runs. */
+private fun sleepLabel(sleep: AppViewModel.Sleep, at: Long?): String {
+    if (sleep == AppViewModel.Sleep.Off || at == null) return "Sleep: Off"
+    val left = ((at - System.currentTimeMillis()) / 60_000).coerceAtLeast(0) + 1
+    return if (sleep == AppViewModel.Sleep.EndOfProgramme) "Sleep: end of show" else "Sleep: $left min"
+}
+
 @Composable
 private fun TuningCard(ch: Channel, modifier: Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Tok.SpL)) {
-        if (ch.logoUrl.isNotEmpty()) {
-            AsyncImage(ch.logoUrl, null, Modifier.size(120.dp, 68.dp), contentScale = ContentScale.Fit)
-        }
+        // The loader tile from the design spec: 112 dp, radius 24.
+        ChannelArt(ch, Modifier.size(112.dp), corner = 24.dp)
         ActivityIndicator(size = 44.dp)
         Text(ch.name, style = MaterialTheme.typography.titleLarge, color = Tok.Text)
     }
@@ -208,13 +245,6 @@ private fun ErrorCard(message: String, onRetry: () -> Unit, modifier: Modifier) 
     }
 }
 
-@Composable
-private fun hudButtonColors() = ButtonDefaults.colors(
-    containerColor = Tok.Surface,
-    contentColor = Tok.Text,
-    focusedContainerColor = Tok.Accent,
-    focusedContentColor = Tok.Ink,
-)
 
 @Composable
 private fun Hud(
@@ -226,10 +256,13 @@ private fun Hud(
     favorite: Boolean,
     fill: Boolean,
     firstButton: FocusRequester,
-    onAudio: (Int) -> Unit,
+    onAudio: () -> Unit,
     onQuality: (Quality) -> Unit,
     onFill: () -> Unit,
     onFavorite: () -> Unit,
+    sleepLabel: String,
+    onSleep: () -> Unit,
+    onCaptions: () -> Unit,
 ) {
     Box(
         Modifier
@@ -248,14 +281,7 @@ private fun Hud(
             verticalArrangement = Arrangement.spacedBy(Tok.SpL),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tok.SpXl)) {
-                Box(
-                    Modifier.size(96.dp, 54.dp).clip(RoundedCornerShape(Tok.RM)).background(Tok.SurfaceBright),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (channel.logoUrl.isNotEmpty()) {
-                        AsyncImage(channel.logoUrl, null, Modifier.fillMaxSize().padding(Tok.SpS), contentScale = ContentScale.Fit)
-                    }
-                }
+                ChannelArt(channel, Modifier.size(96.dp, 54.dp), corner = Tok.RM)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tok.SpXs)) {
                     Text(channel.name, style = MaterialTheme.typography.titleLarge, color = Tok.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val facts = listOfNotNull(
@@ -281,7 +307,11 @@ private fun Hud(
                     }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(Tok.SpM)) {
+            // Scrolls sideways when the buttons don't all fit; focus keeps the chosen one in view.
+            Row(
+                Modifier.offset(x = -Tok.SpS).horizontalScroll(rememberScrollState()).padding(horizontal = Tok.SpS),
+                horizontalArrangement = Arrangement.spacedBy(Tok.SpM),
+            ) {
                 Button(onClick = onFavorite, modifier = Modifier.focusRequester(firstButton), colors = hudButtonColors()) {
                     Text(if (favorite) "In Favourites" else "Add to Favourites")
                 }
@@ -291,11 +321,61 @@ private fun Hud(
                 Button(onClick = onFill, colors = hudButtonColors()) { Text(if (fill) "Fill" else "Fit") }
                 if (state.audioTracks.size > 1) {
                     val cur = state.audioTracks.indexOfFirst { it.selected }.coerceAtLeast(0)
-                    Button(onClick = { onAudio((cur + 1) % state.audioTracks.size) }, colors = hudButtonColors()) {
+                    Button(onClick = onAudio, colors = hudButtonColors()) {
                         Text("Audio: ${state.audioTracks[cur].label}")
                     }
                 }
-                Spacer(Modifier.width(Tok.SpS))
+                if (state.hasCaptions) {
+                    Button(onClick = onCaptions, colors = hudButtonColors()) { Text(if (state.captionsOn) "Captions: On" else "Captions: Off") }
+                }
+                Button(onClick = onSleep, colors = hudButtonColors()) { Text(sleepLabel) }
+            }
+        }
+    }
+}
+
+/**
+ * The audio list: every track the channel offers (language and format), the playing one ticked.
+ * Many JioTV channels carry several languages, e.g. sports commentary.
+ */
+@Composable
+private fun AudioPicker(tracks: List<PlayerHost.AudioTrack>, onPick: (Int) -> Unit, onDismiss: () -> Unit) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { first.tryFocus() }
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .width(360.dp)
+                .clip(RoundedCornerShape(Tok.RL + 6.dp))
+                .background(Tok.Popover)
+                .padding(Tok.SpL),
+            verticalArrangement = Arrangement.spacedBy(Tok.SpXs),
+        ) {
+            Text("Audio", style = MaterialTheme.typography.titleLarge, color = Tok.Text, modifier = Modifier.padding(start = Tok.SpS, bottom = Tok.SpS))
+            val chosen = tracks.indexOfFirst { it.selected }.coerceAtLeast(0)
+            tracks.forEachIndexed { i, t ->
+                Surface(
+                    onClick = { onPick(t.index) },
+                    modifier = Modifier.fillMaxWidth().then(if (i == chosen) Modifier.focusRequester(first) else Modifier),
+                    shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(Tok.RM)),
+                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
+                    colors = ClickableSurfaceDefaults.colors(
+                        containerColor = Color.Transparent,
+                        contentColor = Tok.Text,
+                        focusedContainerColor = Tok.Accent,
+                        focusedContentColor = Tok.Ink,
+                    ),
+                ) {
+                    Row(Modifier.padding(horizontal = Tok.SpM, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(t.label, style = MaterialTheme.typography.titleSmall)
+                            if (t.detail.isNotEmpty()) {
+                                Text(t.detail, style = MaterialTheme.typography.bodySmall, color = LocalContentColor.current.copy(alpha = 0.7f))
+                            }
+                        }
+                        if (t.selected) Icon(Icons.Filled.Check, contentDescription = "Playing", modifier = Modifier.size(20.dp))
+                    }
+                }
             }
         }
     }

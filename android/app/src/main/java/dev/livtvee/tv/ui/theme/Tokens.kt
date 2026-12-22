@@ -30,6 +30,9 @@ object Tok {
     val Green = Color(0xFF30D158)
     val Amber = Color(0xFFFFD60A)
     val Divider = Color(0x14FFFFFF)
+    // tvOS materials: unfocused buttons/tabs, and the frosted floating bar.
+    val Material = Color(0x2EFFFFFF)
+    val Glass = Color(0xC71C1D24)
 
     // Spacing
     val SpXs = 4.dp
