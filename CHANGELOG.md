@@ -6,6 +6,18 @@ All notable changes to livTvee are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-22
+
+### Added
+
+- Android TV: in-app updates. When a new version is out, livTvee says so a few seconds after it
+  starts and offers to update. It downloads the APK, checks it against the release's SHA-256
+  checksum and opens Android's installer. Settings has an Updates section to check now, see the
+  download progress and turn automatic checks off.
+
+  Updating from 0.2.0 to 0.2.1 is still a manual install; from 0.2.1 on, livTvee tells you
+  about every new version.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added
@@ -55,6 +67,7 @@ All notable changes to livTvee are recorded here. The format follows
 - Settings and credentials are saved atomically. An unreadable settings file is kept as
   `settings.corrupt-<time>.json` instead of being overwritten.
 
-[Unreleased]: ../../compare/v0.2.0...HEAD
+[Unreleased]: ../../compare/v0.2.1...HEAD
+[0.2.1]: ../../compare/v0.2.0...v0.2.1
 [0.2.0]: ../../compare/v0.1.0...v0.2.0
 [0.1.0]: ../../releases/tag/v0.1.0
