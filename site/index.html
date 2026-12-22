@@ -262,7 +262,7 @@
       <div class="grid grid--top fill dl-split">
         <div class="span-5 dl-head">
           <h2 id="download-h">Download livTvee <span data-version>0.1.0</span></h2>
-          <p class="muted-lead">Unzip it and open it: no installer and no admin rights. Every channel except protected JioTV ones also needs ffmpeg.</p>
+          <p class="muted-lead">Extract the archive and open the app. FFmpeg is required for non-protected playback and is not included.</p>
           <p class="dl-more">
             <a class="link" href="https://github.com/habitual69/livTvee/releases/latest" data-release-link>See checksums and every release</a>
             <a class="link" href="https://github.com/habitual69/livTvee/blob/main/CHANGELOG.md">Read the changelog</a>
@@ -318,7 +318,7 @@
       <div class="grid fill steps-grid">
         <article class="card card--row span-4 m-nolift">
           <span class="step-num">1</span>
-          <h3>Unzip the download</h3>
+          <h3>Extract the download</h3>
           <p>Keep the folder anywhere. On a Mac, move livTvee.app to Applications.</p>
           <div class="step-panel" role="img" aria-label="The unzipped livTvee folder">
             <div class="pc-files">
@@ -331,7 +331,7 @@
         <article class="card card--row span-4 m-nolift">
           <span class="step-num">2</span>
           <h3>Install ffmpeg</h3>
-          <p>One command on each system, or put ffmpeg next to the app.</p>
+          <p>Install FFmpeg for your system. On Windows, you can also put ffmpeg.exe next to livtvee.exe.</p>
           <div class="step-panel" role="img" aria-label="Commands that install ffmpeg on Windows, macOS and Linux">
             <div class="pc-term">
               <p><span># Windows</span>winget install Gyan.FFmpeg</p>
@@ -361,8 +361,8 @@
         <div class="faq span-6 start-7">
           <div class="faq__item"><h3>Price and licence</h3><p>Yes. It is open source under MIT or Apache-2.0, with no accounts, ads or tracking of its own.</p></div>
           <div class="faq__item"><h3>Windows SmartScreen warning</h3><p>Windows says it protected your PC because the app is not code-signed yet. Choose More info, then Run anyway.</p></div>
-          <div class="faq__item"><h3>macOS security warning</h3><p>It is not notarised yet. Right-click livTvee.app, choose Open, then Open again.</p></div>
-          <div class="faq__item"><h3>JioTV on Mac and Linux</h3><p>Protected JioTV channels need Widevine in WebView2, which only Windows has. Everything else plays on all three.</p></div>
+          <div class="faq__item"><h3>macOS security warning</h3><p>The v0.1.0 Mac app is ad-hoc signed, not notarised. Verify that you downloaded the official release and check its published checksum. See <a href="https://support.apple.com/en-us/102445">Apple's guidance on opening apps safely</a> if macOS displays a warning.</p></div>
+          <div class="faq__item"><h3>JioTV on Mac and Linux</h3><p>Protected (DRM) channels need Widevine in WebView2 and are supported only on Windows. Non-protected channels can play on all three desktop platforms with FFmpeg, subject to source availability.</p></div>
           <div class="faq__item"><h3>Stream sources</h3><p>livTvee hosts no streams. It plays what each service publishes, with your own account where one is needed.</p></div>
           <div class="faq__item"><h3>Settings and privacy</h3><p>Favourites, history and sign-ins stay on your computer and never leave it.</p></div>
         </div>
