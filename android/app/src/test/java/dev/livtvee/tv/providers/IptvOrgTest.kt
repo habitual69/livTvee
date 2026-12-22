@@ -91,7 +91,7 @@ class IptvOrgTest {
   <programme channel="x1" start="20261218140000 +0000" stop="20261218150000 +0000"><title>C</title></programme>
   <programme channel="Aaj.Tak.HD.in" start="20261218140000 +0000" stop="20261218150000 +0000"><title>A</title></programme>
 </tv>""".toByteArray()
-        val out = IptvOrg.matchGuide(xml, index, "IN", 0, Long.MAX_VALUE)
+        val out = IptvOrg.matchGuide(xml.inputStream().reader(), index, "IN", 0, Long.MAX_VALUE)
         assertEquals(setOf("iptv:ZeeNews.in", "iptv:Colors.in", "iptv:Aaj.in"), out.keys)
     }
 }

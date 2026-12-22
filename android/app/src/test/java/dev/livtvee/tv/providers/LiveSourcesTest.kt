@@ -14,7 +14,7 @@ class LiveSourcesTest {
     fun samsungCatalogAndGuide(): Unit = runBlocking {
         assumeTrue(enabled)
         val c = Samsung.fetchChannels()
-        val epg = Samsung.fetchEpg("in")
+        val epg = Samsung.fetchEpg(Files.createTempDirectory("livtvee-sam").toFile(), "in")
         println("Samsung: ${c.channels.size} channels, ${c.regions.size} regions, ${c.channels.count { it.isDrm }} DRM, guide for ${epg.size}")
         assertTrue(c.channels.size > 100)
         assertTrue(c.channels.any { it.id == "sam:IN2100002GD" })

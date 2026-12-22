@@ -33,6 +33,19 @@ object Http {
         }
     }
 
+    /**
+     * Where [url] ends up after redirects (Samsung's jmp2.uk links), so the stream type can be
+     * read from the real URL. Falls back to [url] on any error.
+     */
+    suspend fun finalUrl(url: String, headers: Map<String, String>): String = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
+            client.newBuilder().callTimeout(15, TimeUnit.SECONDS).build().newCall(req).execute().use { it.request.url.toString() }
+        } catch (_: Exception) {
+            url
+        }
+    }
+
     /** Content-Length from a HEAD request, if the server says. */
     suspend fun remoteSize(url: String): Long? = withContext(Dispatchers.IO) {
         runCatching {
@@ -71,6 +84,49 @@ object Http {
                 if (file.exists()) file.readBytes() else throw e
             }
         }
+
+    /**
+     * Like [cachedDownload], but streams to disk and returns the file, so large guides never sit
+     * in memory. A failed download falls back to a stale copy.
+     */
+    suspend fun cachedFile(file: File, url: String, ttlMs: Long, timeoutSeconds: Long = 180): File =
+        withContext(Dispatchers.IO) {
+            val age = if (file.exists()) System.currentTimeMillis() - file.lastModified() else Long.MAX_VALUE
+            if (age in 0 until ttlMs) return@withContext file
+            try {
+                downloadTo(url, file, timeoutSeconds)
+                file
+            } catch (e: IOException) {
+                if (file.exists()) file else throw e
+            }
+        }
+
+    /** Streams [url] into [file] through a temporary file. */
+    suspend fun downloadTo(url: String, file: File, timeoutSeconds: Long = 180, headers: Map<String, String> = emptyMap()) =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.build()
+            client.newBuilder().callTimeout(timeoutSeconds, TimeUnit.SECONDS).build().newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw HttpError(resp.code, "HTTP ${resp.code}")
+                file.parentFile?.mkdirs()
+                val tmp = File(file.path + ".tmp")
+                tmp.outputStream().use { out -> resp.body.byteStream().copyTo(out) }
+                if (!tmp.renameTo(file)) {
+                    file.delete()
+                    tmp.renameTo(file)
+                }
+            }
+        }
+
+    /** A guide or playlist as a text stream: downloaded to [cacheFile] first when it's a URL. */
+    suspend fun openSource(src: String, cacheFile: File, ttlMs: Long = 0): java.io.Reader {
+        val s = src.trim()
+        val file = if (s.startsWith("http://") || s.startsWith("https://")) {
+            cachedFile(cacheFile, s, ttlMs)
+        } else {
+            File(s.removePrefix("file://"))
+        }
+        return openMaybeGzip(file)
+    }
 
     /** Fetch a URL or read a local file, un-gzipping when needed (`load_bytes` in iptv.rs). */
     suspend fun loadBytes(src: String): ByteArray {

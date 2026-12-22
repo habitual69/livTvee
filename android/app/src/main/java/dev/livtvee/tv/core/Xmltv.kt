@@ -34,15 +34,20 @@ object Xmltv {
         return era * 146_097L + doe - 719_468L
     }
 
-    fun parseProgrammes(xml: String, mapChannel: (String) -> List<String>) =
-        parseProgrammes(StringReader(xml), mapChannel)
+    fun parseProgrammes(xml: String, mapChannel: (String) -> List<String>): Map<String, List<EpgProgram>> =
+        parseProgrammes(StringReader(xml), Long.MIN_VALUE, Long.MAX_VALUE, mapChannel)
 
     /**
      * Every `<programme>` in an XMLTV document. [mapChannel] turns the XMLTV `channel` attribute
      * into the app channel ids that get the programme (none to skip it). Lists come back sorted.
      */
-    fun parseProgrammes(xml: Reader, mapChannel: (String) -> List<String>): Map<String, List<EpgProgram>> =
-        parse(xml, { id, _ -> mapChannel(id) }, usesChannelElements = false, Long.MIN_VALUE, Long.MAX_VALUE)
+    fun parseProgrammes(
+        xml: Reader,
+        keepFromMs: Long = Long.MIN_VALUE,
+        keepToMs: Long = Long.MAX_VALUE,
+        mapChannel: (String) -> List<String>,
+    ): Map<String, List<EpgProgram>> =
+        parse(xml, { id, _ -> mapChannel(id) }, usesChannelElements = false, keepFromMs, keepToMs)
 
     fun parseProgrammesMatching(
         xml: String,

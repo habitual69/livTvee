@@ -9,7 +9,6 @@ import dev.livtvee.tv.core.Http
 import dev.livtvee.tv.core.Provider
 import dev.livtvee.tv.core.Xmltv
 import dev.livtvee.tv.core.fnvHex
-import dev.livtvee.tv.core.maybeGunzip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -114,7 +113,7 @@ object IptvOrg {
             val epgUrl = pl.epgUrl?.takeIf { it.isNotBlank() } ?: parsed.tvgUrl
             if (epgUrl != null) {
                 try {
-                    epg += Playlists.fetchPlaylistEpg(epgUrl, parsed.channels)
+                    epg += Playlists.fetchPlaylistEpg(epgUrl, parsed.channels, File(req.cacheDir, "playlists"))
                 } catch (e: Exception) {
                     warnings += "${pl.name} guide: ${Http.describe(e)}"
                 }
@@ -326,19 +325,15 @@ object IptvOrg {
                 val size = Http.remoteSize(url)
                 if (size != null && size > MAX_GUIDE_DOWNLOAD_BYTES) continue
             }
-            val bytes = try {
-                if (url.startsWith("http://") || url.startsWith("https://")) {
-                    Http.cachedDownload(File(dir, file), url, GUIDE_TTL_MS)
-                } else {
-                    Http.loadBytes(url)
-                }
+            val reader = try {
+                Http.openSource(url, File(dir, file), GUIDE_TTL_MS)
             } catch (e: Exception) {
                 warnings += "guide $file: ${Http.describe(e)}"
                 continue
             }
             val entries = index.filter { country.isEmpty() || it.country == country }
             try {
-                val map = withContext(Dispatchers.Default) { matchGuide(maybeGunzip(bytes), entries, country, keepFrom, keepTo) }
+                val map = withContext(Dispatchers.IO) { reader.use { matchGuide(it, entries, country, keepFrom, keepTo) } }
                 // The first guide that has a channel wins.
                 for ((k, v) in map) epg.putIfAbsent(k, v)
             } catch (e: Exception) {
@@ -349,7 +344,7 @@ object IptvOrg {
     }
 
     internal fun matchGuide(
-        xml: ByteArray,
+        xml: java.io.Reader,
         entries: List<GuideIndexEntry>,
         country: String,
         keepFrom: Long,
@@ -361,7 +356,7 @@ object IptvOrg {
             val k = matchKey(n, e.country)
             if (k.isNotEmpty()) byName.getOrPut(k) { ArrayList() }.let { if (e.appId !in it) it += e.appId }
         }
-        return Xmltv.parseProgrammesMatching(xml.inputStream().reader(), { id, names ->
+        return Xmltv.parseProgrammesMatching(xml, { id, names ->
             byOrgId[id.lowercase()]?.let { return@parseProgrammesMatching listOf(it) }
             val cc = if (country.isEmpty()) id.substringAfterLast('.') else country
             for (n in names) byName[matchKey(n, cc)]?.let { return@parseProgrammesMatching it }

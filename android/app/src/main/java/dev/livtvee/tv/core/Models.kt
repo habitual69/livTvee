@@ -96,7 +96,8 @@ data class AppSettings(
     val preferredQuality: Quality = Quality.Auto,
     val lastChannelId: String? = null,
     val resumeLastOnLaunch: Boolean = false,
-    val iptvEnabled: Boolean = false,
+    /** On by default on TV, where free channels are the main draw before any sign-in. */
+    val iptvEnabled: Boolean = true,
     /** iptv-org country codes (upper case). Empty = every country. */
     val iptvCountries: List<String>? = null,
     val iptvHideNsfw: Boolean = true,
