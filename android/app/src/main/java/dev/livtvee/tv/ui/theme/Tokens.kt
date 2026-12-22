@@ -10,7 +10,7 @@ import dev.livtvee.tv.R
 
 /**
  * Design tokens, ported from the desktop app's `src/theme.rs` so both apps look the same.
- * Sizes are scaled for a TV seen from the sofa (10-foot UI): type roughly 1.6x the desktop scale.
+ * Type follows the Android TV scale: a 1080p TV is laid out at 960 x 540 dp, seen from the sofa.
  */
 object Tok {
     // Colours (theme.rs)
@@ -49,11 +49,11 @@ object Tok {
     val RL = 18.dp
 
     // Type scale (TV)
-    val FsDisplay = 44.sp
-    val FsTitle = 26.sp
-    val FsBody = 18.sp
-    val FsSmall = 15.sp
-    val FsMicro = 13.sp
+    val FsDisplay = 34.sp
+    val FsTitle = 20.sp
+    val FsBody = 15.sp
+    val FsSmall = 13.sp
+    val FsMicro = 12.sp
 
     // Motion (seconds → ms): eased, 0.2–0.4 s, instant under reduced motion.
     const val MotionFast = 200

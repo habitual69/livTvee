@@ -1,0 +1,199 @@
+package dev.livtvee.tv.playback
+
+import android.content.Context
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.drm.DefaultDrmSessionManagerProvider
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import dev.livtvee.tv.core.Channel
+import dev.livtvee.tv.core.Http
+import dev.livtvee.tv.core.Provider
+import dev.livtvee.tv.core.Quality
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Owns the one ExoPlayer. Media3 does what the desktop app's local proxy does: request headers
+ * per channel, quality choice and the Widevine licence request, so no proxy runs on the TV.
+ */
+@OptIn(UnstableApi::class)
+class PlayerHost(context: Context) {
+    enum class Status { Idle, Buffering, Playing, Error }
+
+    data class AudioTrack(val index: Int, val label: String, val selected: Boolean)
+
+    data class State(
+        val status: Status = Status.Idle,
+        val error: String? = null,
+        val audioTracks: List<AudioTrack> = emptyList(),
+        val videoHeight: Int = 0,
+    )
+
+    private val _state = MutableStateFlow(State())
+    val state: StateFlow<State> = _state.asStateFlow()
+
+    val player: ExoPlayer = ExoPlayer.Builder(context).build().apply {
+        playWhenReady = true
+        addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) = publish()
+            override fun onIsPlayingChanged(isPlaying: Boolean) = publish()
+            override fun onTracksChanged(tracks: Tracks) = publish()
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) = publish()
+            override fun onPlayerError(error: PlaybackException) {
+                if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                    // Fell behind the live edge (slow network): jump back to live.
+                    seekToDefaultPosition()
+                    prepare()
+                    return
+                }
+                _state.value = _state.value.copy(status = Status.Error, error = describe(error))
+            }
+        })
+    }
+
+    private fun publish() {
+        val p = player
+        val status = when {
+            _state.value.status == Status.Error && p.playbackState == Player.STATE_IDLE -> Status.Error
+            p.playbackState == Player.STATE_IDLE -> Status.Idle
+            p.playbackState == Player.STATE_BUFFERING -> Status.Buffering
+            p.playbackState == Player.STATE_READY || p.isPlaying -> Status.Playing
+            else -> Status.Idle
+        }
+        _state.value = _state.value.copy(
+            status = status,
+            error = if (status == Status.Error) _state.value.error else null,
+            audioTracks = audioTracks(),
+            videoHeight = p.videoSize.height,
+        )
+    }
+
+    /** Starts [channel]. [extraHeaders] are provider headers (Samsung's catalogue headers). */
+    fun play(channel: Channel, quality: Quality, extraHeaders: Map<String, String> = emptyMap(), resolvedUrl: String? = null) {
+        val headers = LinkedHashMap<String, String>()
+        headers.putAll(extraHeaders)
+        channel.httpHeaders.forEach { headers[it.name] = it.value }
+        val dataSource = OkHttpDataSource.Factory(Http.client).setDefaultRequestProperties(headers)
+        val drm = DefaultDrmSessionManagerProvider().apply { setDrmHttpDataSourceFactory(dataSource) }
+        val factory = DefaultMediaSourceFactory(dataSource).setDrmSessionManagerProvider(drm)
+
+        val item = MediaItem.Builder()
+            .setUri(resolvedUrl ?: channel.streamUrl)
+            .setMediaId(channel.id)
+            .apply {
+                mimeTypeFor(channel, resolvedUrl)?.let(::setMimeType)
+                channel.licenseUrl?.let { lic ->
+                    setDrmConfiguration(
+                        MediaItem.DrmConfiguration.Builder(C.WIDEVINE_UUID)
+                            .setLicenseUri(lic)
+                            .setLicenseRequestHeaders(headers)
+                            .build(),
+                    )
+                }
+            }
+            .build()
+
+        _state.value = State(status = Status.Buffering)
+        player.stop()
+        applyQuality(quality)
+        player.setMediaSource(factory.createMediaSource(item))
+        player.prepare()
+        player.play()
+    }
+
+    /** Shows the tuning state while the stream URL is being resolved. */
+    fun showTuning() {
+        player.stop()
+        _state.value = State(status = Status.Buffering)
+    }
+
+    fun retry() {
+        _state.value = _state.value.copy(status = Status.Buffering, error = null)
+        player.prepare()
+        player.play()
+    }
+
+    fun stop() {
+        player.stop()
+        player.clearMediaItems()
+        _state.value = State()
+    }
+
+    fun release() = player.release()
+
+    /** Auto lets the player adapt; the others cap or pin the variant like the desktop app. */
+    fun applyQuality(quality: Quality) {
+        val b = player.trackSelectionParameters.buildUpon()
+            .clearVideoSizeConstraints()
+            .setForceHighestSupportedBitrate(false)
+            .setForceLowestBitrate(false)
+        when (quality) {
+            Quality.Auto -> {}
+            Quality.High -> b.setForceHighestSupportedBitrate(true)
+            Quality.Medium -> b.setMaxVideoSize(1280, 720)
+            Quality.Low -> b.setForceLowestBitrate(true)
+        }
+        player.trackSelectionParameters = b.build()
+    }
+
+    private fun audioGroups() = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.isSupported }
+
+    private fun audioTracks(): List<AudioTrack> = audioGroups().mapIndexed { i, g ->
+        val f = g.getTrackFormat(0)
+        val lang = f.language?.let { java.util.Locale.forLanguageTag(it).displayLanguage }?.takeIf { it.isNotBlank() && it != "und" }
+        AudioTrack(i, f.label ?: lang ?: "Track ${i + 1}", g.isSelected)
+    }
+
+    fun selectAudio(index: Int) {
+        val g = audioGroups().getOrNull(index) ?: return
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, 0))
+            .build()
+    }
+
+    companion object {
+        /** The desktop app's routing (`play_channel` in ui.rs), as MIME hints for Media3. */
+        fun mimeTypeFor(ch: Channel, resolvedUrl: String? = null): String? {
+            val path = (resolvedUrl ?: ch.streamUrl).substringBefore('?').lowercase()
+            val last = path.substringAfterLast('/')
+            return when {
+                path.endsWith(".mpd") -> MimeTypes.APPLICATION_MPD
+                // Samsung streams are HLS unless the redirect lands on a DASH manifest.
+                ch.provider == Provider.SamsungTvPlus -> MimeTypes.APPLICATION_M3U8
+                last.endsWith(".m3u8") || last.endsWith(".m3u") -> MimeTypes.APPLICATION_M3U8
+                // An extension-less URL (or a .php playlist) is nearly always HLS.
+                ch.streamUrl.startsWith("http") && ('.' !in last || last.endsWith(".php")) -> MimeTypes.APPLICATION_M3U8
+                else -> null // MPEG-TS, MP4…: let Media3 detect it.
+            }
+        }
+
+        fun describe(e: PlaybackException): String = when (e.errorCode) {
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+            -> "The stream can't be reached. Check the internet connection."
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "The channel's server refused the stream."
+            PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "This channel is off the air right now."
+            PlaybackException.ERROR_CODE_DRM_LICENSE_ACQUISITION_FAILED,
+            PlaybackException.ERROR_CODE_DRM_PROVISIONING_FAILED,
+            PlaybackException.ERROR_CODE_DRM_DISALLOWED_OPERATION,
+            -> "This protected channel can't play on this device."
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+            -> "This TV can't decode this channel's video."
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+            -> "The channel sent a broken stream."
+            else -> "This channel isn't playing right now."
+        }
+    }
+}

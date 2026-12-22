@@ -121,11 +121,29 @@ object Samsung {
         return Catalog(channels, regions, inlineEpg, headers)
     }
 
-    suspend fun fetchEpg(region: String = "all"): Map<String, List<EpgProgram>> {
+    /** Guide for [region], keeping programmes from 6 h ago to 2 days ahead. Streamed through [cacheDir]. */
+    suspend fun fetchEpg(
+        cacheDir: java.io.File,
+        region: String = "all",
+        nowMs: Long = System.currentTimeMillis(),
+    ): Map<String, List<EpgProgram>> {
         val r = region.trim().ifEmpty { "all" }.lowercase()
-        val raw = fetchWithFallback(EPG_URLS.map { it.replace("{region}", r) }, "Samsung guide")
-        return withContext(Dispatchers.Default) {
-            Xmltv.parseProgrammes(raw.inputStream().reader()) { listOf("sam:$it") }
+        val file = java.io.File(cacheDir, "samsung-$r.xml.gz")
+        var last: Exception? = null
+        for (url in EPG_URLS.map { it.replace("{region}", r) }) {
+            try {
+                Http.downloadTo(url, file, headers = ACCEPT)
+                last = null
+                break
+            } catch (e: Exception) {
+                last = e
+            }
+        }
+        if (last != null && !file.exists()) throw IllegalStateException("Samsung guide: ${Http.describe(last)}", last)
+        return withContext(Dispatchers.IO) {
+            dev.livtvee.tv.core.openMaybeGzip(file).use { reader ->
+                Xmltv.parseProgrammes(reader, nowMs - 6 * 3_600_000L, nowMs + 2 * 86_400_000L) { listOf("sam:$it") }
+            }
         }
     }
 

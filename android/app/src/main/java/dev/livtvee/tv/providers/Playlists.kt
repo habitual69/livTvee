@@ -147,13 +147,14 @@ object Playlists {
     }
 
     /** Attach an XMLTV guide to the playlist channels whose `tvg-id` it lists. */
-    suspend fun fetchPlaylistEpg(url: String, channels: List<Channel>): Map<String, List<EpgProgram>> {
+    suspend fun fetchPlaylistEpg(url: String, channels: List<Channel>, cacheDir: java.io.File): Map<String, List<EpgProgram>> {
         val byTvg = HashMap<String, MutableList<String>>()
         for (ch in channels) if (ch.rawId.isNotEmpty()) byTvg.getOrPut(ch.rawId.lowercase()) { ArrayList() }.add(ch.id)
         if (byTvg.isEmpty()) return emptyMap()
-        val xml = Http.loadBytes(url)
-        return withContext(Dispatchers.Default) {
-            Xmltv.parseProgrammes(xml.inputStream().reader()) { byTvg[it.lowercase()].orEmpty() }
+        val reader = Http.openSource(url, java.io.File(cacheDir, "playlist-guide-${dev.livtvee.tv.core.fnvHex(url)}.xml"), 6 * 3_600_000L)
+        val now = System.currentTimeMillis()
+        return withContext(Dispatchers.IO) {
+            reader.use { Xmltv.parseProgrammes(it, now - 6 * 3_600_000L, now + 3 * 86_400_000L) { id -> byTvg[id.lowercase()].orEmpty() } }
         }
     }
 }
