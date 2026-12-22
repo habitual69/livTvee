@@ -50,7 +50,7 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
-import coil3.compose.AsyncImage
+import dev.livtvee.tv.ui.components.ChannelArt
 import dev.livtvee.tv.app.AppViewModel
 import dev.livtvee.tv.core.Channel
 import dev.livtvee.tv.core.EpgProgram
@@ -58,6 +58,7 @@ import dev.livtvee.tv.core.Provider
 import dev.livtvee.tv.ui.components.AppButton
 import dev.livtvee.tv.ui.components.ChoiceRow
 import dev.livtvee.tv.ui.components.EmptyNote
+import dev.livtvee.tv.ui.components.LocalPageAutoFocus
 import dev.livtvee.tv.ui.components.tryFocus
 import dev.livtvee.tv.ui.theme.Tok
 import java.text.DateFormat
@@ -115,8 +116,9 @@ fun GuidePage(vm: AppViewModel) {
     val end = start + WINDOW
     val firstTile = remember { FocusRequester() }
     var focusedOnce by remember { mutableStateOf(false) }
+    val autoFocus = LocalPageAutoFocus.current
     LaunchedEffect(channels.isNotEmpty()) {
-        if (channels.isNotEmpty() && !focusedOnce) {
+        if (channels.isNotEmpty() && !focusedOnce && autoFocus) {
             withFrameNanos { } // let the list lay out its first row
             firstTile.tryFocus()
             focusedOnce = true
@@ -230,9 +232,7 @@ private fun GuideRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Tok.SpS),
         ) {
-            Box(Modifier.size(40.dp, 30.dp), contentAlignment = Alignment.Center) {
-                if (ch.logoUrl.isNotEmpty()) AsyncImage(ch.logoUrl, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-            }
+            ChannelArt(ch, Modifier.size(36.dp), corner = 8.dp)
             Text(ch.name, style = MaterialTheme.typography.bodyMedium, color = Tok.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Box(Modifier.width(lineWidth).fillMaxHeight()) {

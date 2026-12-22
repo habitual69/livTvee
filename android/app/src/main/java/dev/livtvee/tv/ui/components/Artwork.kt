@@ -23,6 +23,10 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -51,21 +55,31 @@ private val palettes = listOf(
  */
 fun Modifier.ambientBackdrop(seed: String): Modifier = drawBehind {
     val (a, b) = palettes[java.lang.Long.remainderUnsigned(java.lang.Long.parseUnsignedLong(fnvHex(seed), 16), palettes.size.toLong()).toInt()]
-    drawRect(Brush.horizontalGradient(listOf(Color(13, 15, 21), Color(17, 20, 29))))
-    drawRect(
+    // A solid base: a gradient between two near-identical darks shows as wide vertical bands.
+    drawRect(Color(15, 17, 25))
+    drawDithered(
         Brush.radialGradient(
             listOf(a.copy(alpha = 0.82f), a.copy(alpha = 0.25f), Color.Transparent),
             center = Offset(size.width * 0.84f, size.height * 0.28f),
             radius = maxOf(size.width, size.height) * 0.75f,
         ),
     )
-    drawRect(
+    drawDithered(
         Brush.radialGradient(
             listOf(b.copy(alpha = 0.45f), Color.Transparent),
             center = Offset(size.width * 0.98f, size.height),
             radius = size.width * 0.5f,
         ),
     )
+}
+
+/** Fills the area with [brush], dithered, so soft dark glows don't show steps (banding). */
+private fun DrawScope.drawDithered(brush: Brush) = drawIntoCanvas { canvas ->
+    val paint = android.graphics.Paint().apply {
+        shader = (brush as ShaderBrush).createShader(size)
+        isDither = true
+    }
+    canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, paint)
 }
 
 /** Regional-indicator emoji for a two-letter region code ("IN" → 🇮🇳); null when there isn't one. */
@@ -114,50 +128,9 @@ fun ChannelBadges(ch: Channel, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * Square channel artwork, as the desktop's `paint_square_artwork_tile`: square Samsung art fills
- * the tile; other logos sit on the channel's ambient backdrop. Initials while nothing loaded.
- */
+/** A channel's logo tile; see [LogoTile] (one treatment for every source). */
 @Composable
-fun ChannelArt(ch: Channel, modifier: Modifier = Modifier, corner: Dp = Tok.RL) {
-    var aspect by remember(ch.logoUrl) { mutableFloatStateOf(0f) }
-    val fullBleed = ch.provider == Provider.SamsungTvPlus && aspect > 0f && kotlin.math.abs(aspect - 1f) <= 0.16f
-    Box(
-        modifier
-            .clip(RoundedCornerShape(corner))
-            .then(if (fullBleed) Modifier else Modifier.ambientBackdrop(ch.id).background(Color(0x8A080A0F))),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (aspect == 0f || !fullBleed) {
-            if (aspect == 0f) {
-                Text(
-                    initials(ch.name),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = Tok.Primary.copy(alpha = 0.86f),
-                )
-            }
-        }
-        if (ch.logoUrl.isNotEmpty()) {
-            AsyncImage(
-                model = ch.logoUrl,
-                contentDescription = null,
-                contentScale = if (fullBleed) ContentScale.Crop else ContentScale.Fit,
-                onSuccess = { s ->
-                    val sz = s.painter.intrinsicSize
-                    aspect = if (sz.height > 0f) sz.width / sz.height else 1f
-                },
-                modifier = if (fullBleed) {
-                    Modifier.fillMaxSize()
-                } else {
-                    Modifier.fillMaxSize(0.72f).clip(RoundedCornerShape(6.dp))
-                },
-            )
-        }
-    }
-}
-
-private fun initials(name: String): String =
-    name.split(' ', '-', '_').filter { it.isNotBlank() }.take(2).joinToString("") { it.first().uppercase() }.ifEmpty { "TV" }
+fun ChannelArt(ch: Channel, modifier: Modifier = Modifier, corner: Dp = Tok.RL) = LogoTile(ch, modifier, corner)
 
 /** A thin progress bar (programme elapsed). */
 @Composable

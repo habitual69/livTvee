@@ -54,7 +54,9 @@ import dev.livtvee.tv.core.EpgProgram
 import dev.livtvee.tv.ui.components.ActivityIndicator
 import dev.livtvee.tv.ui.components.CardWidth
 import dev.livtvee.tv.ui.components.ChannelCard
+import dev.livtvee.tv.ui.components.AutoFocus
 import dev.livtvee.tv.ui.components.EmptyNote
+import dev.livtvee.tv.ui.components.LocalTopInset
 import dev.livtvee.tv.ui.components.flagEmoji
 import dev.livtvee.tv.ui.components.tryFocus
 import dev.livtvee.tv.ui.theme.Tok
@@ -65,7 +67,7 @@ private const val ALL = "All"
 @Composable
 fun PageTitle(title: String, detail: String? = null, loading: Boolean = false, trailing: @Composable () -> Unit = {}) {
     Row(
-        Modifier.fillMaxWidth().padding(start = Tok.SafeH, end = Tok.SafeH, top = Tok.SafeV),
+        Modifier.fillMaxWidth().padding(start = Tok.SafeH, end = Tok.SafeH, top = LocalTopInset.current),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Tok.SpL),
     ) {
@@ -110,13 +112,22 @@ fun ChannelsPage(vm: AppViewModel, page: Page) {
         Page.Iptv -> sources.loadingIptv
         else -> sources.loadingSamsung || sources.loadingIptv
     }
-    val regionWord = if (page == Page.Iptv) "country" else "region"
+    val regionWord = when (page) {
+        Page.Iptv -> "country"
+        Page.JioTv -> "language"
+        else -> "region"
+    }
+    val allWord = when (page) {
+        Page.Iptv -> "All countries"
+        Page.JioTv -> "All languages"
+        else -> "All regions"
+    }
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Tok.SpM)) {
         PageTitle(page.label, if (all.isEmpty()) null else "${shown.size} of ${all.size}", loading) {
             if (regions.size > 1) {
                 RegionButton(
-                    label = if (region == ALL) "All ${regionWord}s" else vm.regionName(region),
+                    label = if (region == ALL) allWord else vm.regionName(region),
                     flag = if (region == ALL) null else flagEmoji(region),
                     onClick = { picking = true },
                 )
@@ -149,7 +160,7 @@ fun ChannelsPage(vm: AppViewModel, page: Page) {
             title = "Choose a $regionWord",
             items = listOf(ALL to all.size) + regions,
             selected = region,
-            name = { if (it == ALL) "All ${regionWord}s" else vm.regionName(it) },
+            name = { if (it == ALL) allWord else vm.regionName(it) },
             onPick = {
                 region = it
                 category = ALL
@@ -286,12 +297,12 @@ fun ChannelGrid(
 ) {
     val now = System.currentTimeMillis()
     val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { if (focusFirst) first.tryFocus() }
+    if (focusFirst) AutoFocus(first)
     LazyVerticalGrid(
         columns = GridCells.Adaptive(CardWidth),
         contentPadding = PaddingValues(start = startPadding, end = Tok.SafeH, top = Tok.SpS, bottom = Tok.SafeV),
-        horizontalArrangement = Arrangement.spacedBy(Tok.SpL),
-        verticalArrangement = Arrangement.spacedBy(Tok.SpL),
+        horizontalArrangement = Arrangement.spacedBy(Tok.SpXl),
+        verticalArrangement = Arrangement.spacedBy(Tok.SpXl),
         modifier = modifier.fillMaxSize(),
     ) {
         items(channels, key = { it.id }) { ch ->
@@ -301,8 +312,8 @@ fun ChannelGrid(
                 onClick = { vm.play(ch) },
                 onLongClick = { vm.toggleFavorite(ch) },
                 favorite = ch.id in favorites,
-                width = CardWidth,
-                modifier = Modifier.fillMaxWidth().then(if (ch == channels.first()) Modifier.focusRequester(first) else Modifier),
+                width = null,
+                modifier = Modifier.then(if (ch == channels.first()) Modifier.focusRequester(first) else Modifier),
             )
         }
     }

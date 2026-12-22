@@ -46,10 +46,10 @@ object TextFocus {
     var active by mutableStateOf(false)
 }
 
-/** Glass button colours: a white fill on focus instead of an outline. */
+/** tvOS material buttons: translucent at rest, solid white with dark text when focused. */
 @Composable
 fun hudButtonColors() = ButtonDefaults.colors(
-    containerColor = Tok.Surface,
+    containerColor = Tok.Material,
     contentColor = Tok.Text,
     focusedContainerColor = Tok.Accent,
     focusedContentColor = Tok.Ink,
@@ -57,7 +57,7 @@ fun hudButtonColors() = ButtonDefaults.colors(
 
 @Composable
 fun AppButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Button(onClick = onClick, modifier = modifier, colors = hudButtonColors()) { Text(text) }
+    Button(onClick = onClick, modifier = modifier, colors = hudButtonColors(), scale = ButtonDefaults.scale(focusedScale = 1.06f)) { Text(text) }
 }
 
 /** A sideways row of choices (category, region, time); the chosen one is filled. */
@@ -80,7 +80,7 @@ fun <T> ChoiceRow(
                 selected = o == selected,
                 onClick = { onSelect(o) },
                 colors = FilterChipDefaults.colors(
-                    containerColor = Tok.Surface,
+                    containerColor = Tok.Material,
                     contentColor = Tok.Text2,
                     focusedContainerColor = Tok.Accent,
                     focusedContentColor = Tok.Ink,
@@ -228,4 +228,5 @@ fun EmptyNote(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-val CardWidth = 128.dp
+/** Channel cards are 16:9, like the Apple TV app's rows. */
+val CardWidth = 200.dp

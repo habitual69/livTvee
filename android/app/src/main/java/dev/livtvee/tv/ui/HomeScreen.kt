@@ -1,6 +1,14 @@
 package dev.livtvee.tv.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.focus.onFocusChanged
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,12 +33,10 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -53,6 +59,10 @@ import dev.livtvee.tv.core.Channel
 import dev.livtvee.tv.core.EpgProgram
 import dev.livtvee.tv.core.Provider
 import dev.livtvee.tv.ui.components.ActivityIndicator
+import dev.livtvee.tv.ui.components.AutoFocus
+import dev.livtvee.tv.ui.components.CardLift
+import dev.livtvee.tv.ui.components.LiftShadow
+import dev.livtvee.tv.ui.components.WideChannelCard
 import dev.livtvee.tv.ui.components.CardWidth
 import dev.livtvee.tv.ui.components.ChannelArt
 import dev.livtvee.tv.ui.components.ChannelCard
@@ -63,7 +73,6 @@ import dev.livtvee.tv.ui.components.LiveBadge
 import dev.livtvee.tv.ui.components.ProgressLine
 import dev.livtvee.tv.ui.components.ambientBackdrop
 import dev.livtvee.tv.ui.components.hudButtonColors
-import dev.livtvee.tv.ui.components.tryFocus
 import dev.livtvee.tv.ui.theme.Tok
 import java.text.DateFormat
 import java.util.Date
@@ -71,7 +80,8 @@ import java.util.Date
 private val timeFmt: DateFormat = DateFormat.getTimeInstance(DateFormat.SHORT)
 private fun hhmm(ms: Long) = timeFmt.format(Date(ms))
 
-/** Discover, as on the desktop: a featured channel, Continue watching, then a row per provider. */
+/** Discover: a featured channel filling most of the screen, Up Next, then a row per source. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(vm: AppViewModel) {
     val sources by vm.sources.collectAsStateWithLifecycle()
@@ -83,12 +93,13 @@ fun HomeScreen(vm: AppViewModel) {
     val hero = current ?: recent.firstOrNull() ?: sources.samsung.firstOrNull() ?: sources.iptv.firstOrNull()
     val rows = remember(sources) {
         listOfNotNull(
+            Triple("JioTV", Page.JioTv, sources.jio).takeIf { it.third.isNotEmpty() },
             Triple("Samsung TV+", Page.Samsung, sources.samsung).takeIf { it.third.isNotEmpty() },
             Triple("Free IPTV", Page.Iptv, sources.iptv).takeIf { it.third.isNotEmpty() },
         )
     }
     val watch = remember { FocusRequester() }
-    LaunchedEffect(hero != null) { if (hero != null) watch.tryFocus() }
+    AutoFocus(watch, hero != null)
     val nowMs = System.currentTimeMillis()
 
     if (hero == null) {
@@ -104,8 +115,15 @@ fun HomeScreen(vm: AppViewModel) {
         return
     }
 
+    // Rows keep Android TV's pivot scrolling; the page itself scrolls only as far as it must, and
+    // the featured area snaps back to the very top whenever it has focus, as on tvOS.
+    val pivot = LocalBringIntoViewSpec.current
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    CompositionLocalProvider(LocalBringIntoViewSpec provides MinimalScroll) {
     LazyColumn(
-        contentPadding = PaddingValues(top = Tok.SafeV, bottom = Tok.SafeV),
+        state = listState,
+        contentPadding = PaddingValues(bottom = Tok.SafeV),
         verticalArrangement = Arrangement.spacedBy(Tok.SpXl),
         modifier = Modifier.fillMaxSize(),
     ) {
@@ -122,20 +140,21 @@ fun HomeScreen(vm: AppViewModel) {
                 onWatch = { vm.play(hero) },
                 onGuide = { vm.open(Page.Guide) },
                 onFavorite = { vm.toggleFavorite(hero) },
+                modifier = Modifier.onFocusChanged { if (it.hasFocus) scope.launch { listState.animateScrollToItem(0) } },
             )
         }
         if (recent.isNotEmpty()) {
             item(key = "recent") {
                 Column(verticalArrangement = Arrangement.spacedBy(Tok.SpS)) {
-                    SectionHeader("Continue watching")
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = Tok.SafeH, vertical = Tok.SpS),
-                        horizontalArrangement = Arrangement.spacedBy(Tok.SpM),
+                    SectionHeader("Up Next")
+                    CompositionLocalProvider(LocalBringIntoViewSpec provides pivot) { LazyRow(
+                        contentPadding = PaddingValues(horizontal = Tok.SafeH, vertical = Tok.SpM),
+                        horizontalArrangement = Arrangement.spacedBy(Tok.SpXl),
                     ) {
                         items(recent, key = { "r" + it.id }) { ch ->
-                            dev.livtvee.tv.ui.components.WideChannelCard(ch, epg[ch.id]?.firstOrNull { it.isLiveAt(nowMs) }, { vm.play(ch) })
+                            WideChannelCard(ch, epg[ch.id]?.firstOrNull { it.isLiveAt(nowMs) }, { vm.play(ch) })
                         }
-                    }
+                    } }
                 }
             }
         }
@@ -143,9 +162,9 @@ fun HomeScreen(vm: AppViewModel) {
             item(key = title) {
                 Column(verticalArrangement = Arrangement.spacedBy(Tok.SpS)) {
                     SectionHeader(title, "${list.size} channels")
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = Tok.SafeH, vertical = Tok.SpS),
-                        horizontalArrangement = Arrangement.spacedBy(Tok.SpL),
+                    CompositionLocalProvider(LocalBringIntoViewSpec provides pivot) { LazyRow(
+                        contentPadding = PaddingValues(horizontal = Tok.SafeH, vertical = Tok.SpM),
+                        horizontalArrangement = Arrangement.spacedBy(Tok.SpXl),
                     ) {
                         items(list.take(16), key = { title + it.id }) { ch ->
                             ChannelCard(
@@ -154,13 +173,15 @@ fun HomeScreen(vm: AppViewModel) {
                                 onClick = { vm.play(ch) },
                                 onLongClick = { vm.toggleFavorite(ch) },
                                 favorite = ch.id in settings.favorites,
+                                focusKey = "$title:${ch.id}",
                             )
                         }
                         item(key = "$title-all") { SeeAllCard { vm.open(page) } }
-                    }
+                    } }
                 }
             }
         }
+    }
     }
 }
 
@@ -181,11 +202,12 @@ private fun SectionHeader(title: String, detail: String? = null) {
 private fun SeeAllCard(onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        modifier = Modifier.width(CardWidth).aspectRatio(1f),
+        modifier = Modifier.width(CardWidth).aspectRatio(16f / 9f),
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(Tok.RL)),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = CardLift),
+        glow = ClickableSurfaceDefaults.glow(focusedGlow = LiftShadow),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = Tok.Card,
+            containerColor = Tok.Material,
             contentColor = Tok.Text,
             focusedContainerColor = Tok.Accent,
             focusedContentColor = Tok.Ink,
@@ -208,20 +230,17 @@ private fun Hero(
     onWatch: () -> Unit,
     onGuide: () -> Unit,
     onFavorite: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val nowMs = System.currentTimeMillis()
-    Box(
-        Modifier
-            .padding(horizontal = Tok.SafeH)
-            .fillMaxWidth()
-            .height(236.dp)
-            .clip(RoundedCornerShape(Tok.RL + 4.dp))
-            .ambientBackdrop(ch.id),
-    ) {
-        // A soft dark wash on the text side keeps the copy readable on any glow.
-        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0x99080A0F), Color.Transparent))))
-        Row(Modifier.fillMaxSize().padding(horizontal = Tok.Sp2xl, vertical = Tok.SpXl), horizontalArrangement = Arrangement.spacedBy(Tok.Sp2xl)) {
-            Column(Modifier.weight(1f).fillMaxHeight()) {
+    // The tvOS top shelf: edge to edge, the channel's colours glowing behind its logo,
+    // fading into the page below.
+    Box(modifier.fillMaxWidth().height(ShelfHeight).ambientBackdrop(ch.id)) {
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Tok.Bg.copy(alpha = 0.85f), 0.6f to Tok.Bg.copy(alpha = 0.2f), 1f to Color.Transparent)))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Tok.Bg)))
+        ChannelArt(ch, Modifier.align(Alignment.BottomEnd).padding(end = Tok.SafeH, bottom = Tok.Sp2xl).size(200.dp), corner = Tok.RL)
+        Row(Modifier.fillMaxSize().padding(start = Tok.SafeH, end = Tok.SafeH + 200.dp + Tok.Sp2xl, top = Tok.SafeV, bottom = Tok.Sp2xl)) {
+            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Bottom) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tok.SpS)) {
                     LiveBadge()
                     Text(ch.name, style = MaterialTheme.typography.bodyLarge, color = Tok.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
@@ -254,11 +273,12 @@ private fun Hero(
                 if (desc != null) {
                     Text(desc, style = MaterialTheme.typography.bodySmall, color = Tok.Text2, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = Tok.SpS))
                 }
-                Box(Modifier.weight(1f))
+                Box(Modifier.height(Tok.SpL))
                 Row(horizontalArrangement = Arrangement.spacedBy(Tok.SpS), verticalAlignment = Alignment.CenterVertically) {
                     Button(
                         onClick = onWatch,
                         modifier = Modifier.focusRequester(watchFocus),
+                        scale = ButtonDefaults.scale(focusedScale = 1.06f),
                         colors = ButtonDefaults.colors(
                             containerColor = Tok.Accent,
                             contentColor = Tok.Ink,
@@ -269,14 +289,14 @@ private fun Hero(
                         Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                         Text("Watch live", modifier = Modifier.padding(start = Tok.SpS))
                     }
-                    Button(onClick = onGuide, colors = hudButtonColors()) {
+                    Button(onClick = onGuide, colors = hudButtonColors(), scale = ButtonDefaults.scale(focusedScale = 1.06f)) {
                         Icon(Icons.Filled.DateRange, contentDescription = null, modifier = Modifier.size(18.dp))
                         Text("Guide", modifier = Modifier.padding(start = Tok.SpS))
                     }
                     IconButton(
                         onClick = onFavorite,
                         colors = androidx.tv.material3.IconButtonDefaults.colors(
-                            containerColor = Tok.Surface,
+                            containerColor = Tok.Material,
                             contentColor = if (favorite) Tok.LiveRed else Tok.Text,
                             focusedContainerColor = Tok.Accent,
                             focusedContentColor = if (favorite) Tok.LiveRed else Tok.Ink,
@@ -289,7 +309,25 @@ private fun Hero(
                     }
                 }
             }
-            ChannelArt(ch, Modifier.fillMaxHeight().aspectRatio(1f))
+        }
+    }
+}
+
+private val ShelfHeight = 388.dp
+
+/**
+ * Scroll only as far as needed to show the focused card, keeping a fifth of the screen free below
+ * it for its titles (the TV default pivots every row to the same height instead).
+ */
+@OptIn(ExperimentalFoundationApi::class)
+private val MinimalScroll = object : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+        val margin = containerSize * 0.2f
+        val end = offset + size
+        return when {
+            offset < margin && end <= containerSize - margin -> if (offset < 0f) offset - margin else 0f
+            end > containerSize - margin -> end - (containerSize - margin)
+            else -> 0f
         }
     }
 }
