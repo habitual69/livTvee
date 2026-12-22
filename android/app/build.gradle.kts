@@ -87,6 +87,7 @@ dependencies {
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.lifecycle.runtime.compose)
     implementation(libs.tv.material)
+    implementation(libs.material.icons)
 
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.hls)
@@ -99,7 +100,6 @@ dependencies {
     implementation(libs.coroutines.android)
     implementation(libs.coil.compose)
     implementation(libs.coil.okhttp)
-    implementation(libs.security.crypto)
 
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)

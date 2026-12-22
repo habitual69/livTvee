@@ -12,7 +12,7 @@ native Windows app.**
 
 [Features](#features) · [Install](#install) · [Build](#build-from-source) · [Privacy](#where-your-data-lives) · [Contributing](#contributing)
 
-<img src="docs/screenshots/player.png" alt="livTvee playing a live channel, with the frosted-glass player controls over the video" width="900">
+<img src="docs/screenshots/windows/player.png" alt="livTvee playing a live channel, with the frosted-glass player controls over the video" width="900">
 
 </div>
 
@@ -25,22 +25,60 @@ feels like a living-room TV, not a web page.
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/discover.png" alt="Discover page with a featured live programme, Continue watching row and channel cards">
+      <img src="docs/screenshots/windows/discover.png" alt="Discover page with a featured live programme, Continue watching row and channel cards">
       <p align="center"><b>Discover</b><br>What's on now, and pick up where you left off</p>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/guide.png" alt="TV guide timeline with a red now marker and programme blocks across channels">
+      <img src="docs/screenshots/windows/guide.png" alt="TV guide timeline with a red now marker and programme blocks across channels">
       <p align="center"><b>TV guide</b><br>One timeline across every source, with reminders</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/channels.png" alt="Channel browser with large artwork cards, category chips and a channel details panel">
+      <img src="docs/screenshots/windows/channels.png" alt="Channel browser with large artwork cards, category chips and a channel details panel">
       <p align="center"><b>Browse</b><br>Big artwork, categories, regions and instant details</p>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/screenshots/loader.png" alt="Player starting a channel, showing the channel artwork and an activity indicator">
+      <img src="docs/screenshots/windows/loader.png" alt="Player starting a channel, showing the channel artwork and an activity indicator">
       <p align="center"><b>tvOS-style loading</b><br>The same calm look in every player</p>
+    </td>
+  </tr>
+</table>
+
+### On Android TV
+
+The Android TV app has the same sources, guide and player, in the style of the Apple TV app on
+tvOS 18. Everything works with the D-pad.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/android-tv/discover.png" alt="Android TV Discover page with the programme on now, a Watch live button and the channel logo">
+      <p align="center"><b>Discover</b><br>What's on now, one button to watch</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/android-tv/rows.png" alt="Up Next row with progress bars and a JioTV row of numbered channel cards">
+      <p align="center"><b>Up Next and numbered rows</b><br>Big channel numbers, what's on beside each</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/android-tv/sidebar.png" alt="Floating glass sidebar with Search, Discover, Guide, Favourites, the channel sources and Settings">
+      <p align="center"><b>Floating sidebar</b><br>Press Left to reach every page</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/android-tv/channels.png" alt="Samsung TV Plus page with categories down the left and a grid of channel cards">
+      <p align="center"><b>Browse</b><br>Categories, regions and languages for every source</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/android-tv/guide.png" alt="TV guide with day and time-of-day buttons, source filters and a programme timeline">
+      <p align="center"><b>TV guide</b><br>Jump to today, tonight or tomorrow</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/screenshots/android-tv/player.png" alt="Player overlay showing the channel, the programme with its progress, what's next and the player buttons">
+      <p align="center"><b>Player</b><br>Now and next, quality, audio and a sleep timer</p>
     </td>
   </tr>
 </table>
