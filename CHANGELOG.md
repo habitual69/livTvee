@@ -6,6 +6,28 @@ All notable changes to livTvee are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
+### Added
+
+- **livTvee for Android TV**: a native app (Kotlin, Compose for TV, Media3) with the same three
+  sources as the desktop: Samsung TV Plus, JioTV and free IPTV (iptv-org and your own M3U
+  playlists).
+  - JioTV sign-in with an SMS code, token refresh, guide, and HLS and Widevine (DASH) playback.
+    The sign-in is stored encrypted with an Android Keystore key.
+  - Discover with what's on now, Up Next, and a numbered row per source; channel pages with
+    categories and regions or languages; search; a TV guide with reminders; favourites.
+  - Player with now and next, quality, an audio-track list, Fit/Fill, a sleep timer, channel
+    up/down and typed channel numbers. Streams play at up to 1080p.
+  - A look based on the Apple TV app on tvOS 18: a floating glass sidebar, a full-width top
+    shelf and focus lift. Everything works with the D-pad.
+  - One signed, universal APK (ARM and x86, Android 7.0 or later) on every release.
+- Screenshots by platform in `docs/screenshots/` (Windows and Android TV).
+
+### Changed
+
+- The release workflow also builds and signs the Android TV APK.
+
 ## [0.1.0] - 2026-12-21
 
 ### Added
@@ -33,5 +55,6 @@ All notable changes to livTvee are recorded here. The format follows
 - Settings and credentials are saved atomically. An unreadable settings file is kept as
   `settings.corrupt-<time>.json` instead of being overwritten.
 
-[Unreleased]: ../../compare/v0.1.0...HEAD
+[Unreleased]: ../../compare/v0.2.0...HEAD
+[0.2.0]: ../../compare/v0.1.0...v0.2.0
 [0.1.0]: ../../releases/tag/v0.1.0

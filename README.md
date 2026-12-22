@@ -110,6 +110,7 @@ tvOS 18. Everything works with the D-pad.
 | Windows | Windows 10 (1809+) or Windows 11 on x64; a native ARM64 download is also available. The frosted window backdrop needs Windows 11. |
 | macOS | macOS 11 or later; the universal app contains both Apple silicon and Intel builds. |
 | Linux | x64; the release is built on Ubuntu 22.04. Other distributions may need compatible system libraries. |
+| Android TV | Android TV or Google TV with Android 7.0 or later (ARM or x86). No ffmpeg needed. |
 | ffmpeg | Required for non-DRM playback on every platform; not bundled. Install it on your `PATH`. On Windows you can also put `ffmpeg.exe` next to `livtvee.exe`; on macOS livTvee also checks the standard Homebrew binary locations. Get a build from [ffmpeg.org](https://ffmpeg.org/download.html). |
 | WebView2 | Windows only. Microsoft's Edge WebView2 Runtime is needed for protected (DRM) channels. |
 
@@ -132,7 +133,18 @@ tvOS 18. Everything works with the D-pad.
    - Ubuntu: `sudo apt install ffmpeg`
 3. Open livTvee and choose a channel. Protected channels require Windows with WebView2.
 
-livTvee is distributed as a portable archive, not an installer. The macOS v0.1.0 app is ad-hoc signed but not notarized; macOS may block it on first open. Verify the download and see [Apple's advice on Gatekeeper alerts](https://support.apple.com/en-us/102445) before deciding whether to open it.
+### Android TV
+
+1. Download `livtvee-vX.Y.Z-android-tv.apk` from [GitHub Releases](https://github.com/habitual69/livTvee/releases/latest).
+2. Install it in one of two ways:
+   - **On the TV:** install the free *Downloader* app, allow it to install unknown apps
+     (Settings → Apps → Security), then enter the APK's download link.
+   - **From a computer:** turn on Developer options and USB/network debugging on the TV, then run
+     `adb connect <tv-ip>` and `adb install livtvee-vX.Y.Z-android-tv.apk`.
+3. Open livTvee from the TV's apps row. New versions install over the old one and keep your
+   settings.
+
+livTvee is distributed as a portable archive, not an installer. The macOS app is ad-hoc signed but not notarized; macOS may block it on first open. Verify the download and see [Apple's advice on Gatekeeper alerts](https://support.apple.com/en-us/102445) before deciding whether to open it.
 
 ## Build from source
 
