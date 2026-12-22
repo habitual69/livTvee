@@ -29,6 +29,8 @@ import java.util.Date
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.draw.alpha
+import dev.livtvee.tv.ui.components.FocusMemory
+import dev.livtvee.tv.ui.components.LocalFocusMemory
 import dev.livtvee.tv.ui.components.LocalPageAutoFocus
 import dev.livtvee.tv.ui.components.LocalTopInset
 import androidx.compose.animation.core.animateDpAsState
@@ -68,6 +70,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -164,7 +168,10 @@ private fun App(vm: AppViewModel) {
                 true
             },
     ) {
-        if (playerOpen) PlayerScreen(vm) else Shell(vm, page)
+        // The browsing screen stays alive under the player, so closing the player returns to the
+        // same page, scroll position, filters and focused card.
+        Shell(vm, page, playerOpen)
+        if (playerOpen) PlayerScreen(vm)
 
         if (digits.isNotEmpty()) {
             Text(
@@ -188,7 +195,7 @@ private fun App(vm: AppViewModel) {
  * left when you press Left at the page's edge or Back. Moving through the sidebar opens each page.
  */
 @Composable
-private fun Shell(vm: AppViewModel, page: Page) {
+private fun Shell(vm: AppViewModel, page: Page, playerOpen: Boolean) {
     val current = remember { FocusRequester() }
     var menuFocused by remember { mutableStateOf(false) }
     // Android focuses the top-left item at start, which would be the sidebar: keep it out of
@@ -197,21 +204,46 @@ private fun Shell(vm: AppViewModel, page: Page) {
     // Right in the sidebar goes back into the page, to the item last focused there.
     val pageFocus = remember { FocusRequester() }
     // Back from a page opens the sidebar; Back in the sidebar goes Home, then leaves the app.
-    BackHandler(enabled = !menuFocused || page != Page.Home) {
+    BackHandler(enabled = !playerOpen && (!menuFocused || page != Page.Home)) {
         if (!menuFocused) current.tryFocus() else vm.open(Page.Home)
+    }
+    // Each page keeps its own scroll position and filters, and remembers its focused card.
+    val pages = rememberSaveableStateHolder()
+    val memories = remember { HashMap<Page, FocusMemory>() }
+    val memory = memories.getOrPut(page) { FocusMemory() }
+    val backToPage = { if (!memory.restore()) pageFocus.tryFocus() }
+    // Back from the player: focus returns to the card that was focused before it opened.
+    var wasPlaying by remember { mutableStateOf(false) }
+    LaunchedEffect(playerOpen) {
+        if (playerOpen) {
+            wasPlaying = true
+        } else if (wasPlaying) {
+            withFrameNanos { }
+            backToPage()
+        }
     }
     val scrim by animateFloatAsState(if (menuFocused) 1f else 0f, tween(motionMs(Tok.MotionBase)), label = "scrim")
 
-    Box(Modifier.fillMaxSize()) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            // Nothing under the player can take focus while it is open.
+            .focusProperties { onEnter = { if (playerOpen) cancelFocusChange() } }
+            .focusGroup(),
+    ) {
         CompositionLocalProvider(LocalPageAutoFocus provides !menuFocused, LocalTopInset provides Tok.SafeV) {
             Box(Modifier.fillMaxSize().onFocusChanged { if (it.hasFocus) armed = true }.focusRequester(pageFocus).focusRestorer()) {
-                when (page) {
-                    Page.Home -> HomeScreen(vm)
-                    Page.Guide -> GuidePage(vm)
-                    Page.Search -> SearchPage(vm)
-                    Page.Settings -> SettingsPage(vm)
-                    Page.JioTv -> JioTvPage(vm)
-                    else -> ChannelsPage(vm, page)
+                pages.SaveableStateProvider(page.name) {
+                  CompositionLocalProvider(LocalFocusMemory provides memory) {
+                    when (page) {
+                        Page.Home -> HomeScreen(vm)
+                        Page.Guide -> GuidePage(vm)
+                        Page.Search -> SearchPage(vm)
+                        Page.Settings -> SettingsPage(vm)
+                        Page.JioTv -> JioTvPage(vm)
+                        else -> ChannelsPage(vm, page)
+                    }
+                  }
                 }
             }
         }
@@ -221,7 +253,7 @@ private fun Shell(vm: AppViewModel, page: Page) {
                     .background(Brush.horizontalGradient(0f to Color(0xE6000000), 0.55f to Color(0x66000000), 1f to Color(0x33000000))),
             )
         }
-        Sidebar(page, current, menuFocused, armed, { menuFocused = it }, vm::open, onRight = { pageFocus.tryFocus() })
+        Sidebar(page, current, menuFocused, armed, { menuFocused = it }, vm::open, onRight = backToPage)
     }
 }
 

@@ -52,13 +52,14 @@ fun ChannelCard(
     onLongClick: (() -> Unit)? = null,
     favorite: Boolean = false,
     width: Dp = CardWidth,
+    focusKey: String = channel.id,
 ) {
     var focused by remember { mutableStateOf(false) }
     Column(modifier.width(width), verticalArrangement = Arrangement.spacedBy(Tok.SpS)) {
         Card(
             onClick = onClick,
             onLongClick = onLongClick,
-            modifier = Modifier.fillMaxWidth().aspectRatio(1f).onFocusChanged { focused = it.isFocused },
+            modifier = Modifier.fillMaxWidth().aspectRatio(1f).rememberFocus(focusKey).onFocusChanged { focused = it.isFocused },
             shape = CardDefaults.shape(RoundedCornerShape(Tok.RL)),
             colors = CardDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.Transparent),
             scale = CardDefaults.scale(focusedScale = CardLift),
@@ -113,13 +114,14 @@ fun WideChannelCard(
     now: EpgProgram?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    focusKey: String = "wide:" + channel.id,
 ) {
     val nowMs = System.currentTimeMillis()
     var focused by remember { mutableStateOf(false) }
     Column(modifier.width(WideCardWidth), verticalArrangement = Arrangement.spacedBy(Tok.SpS)) {
         Card(
             onClick = onClick,
-            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).onFocusChanged { focused = it.isFocused },
+            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).rememberFocus(focusKey).onFocusChanged { focused = it.isFocused },
             shape = CardDefaults.shape(RoundedCornerShape(Tok.RL)),
             colors = CardDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.Transparent),
             scale = CardDefaults.scale(focusedScale = CardLift),

@@ -37,9 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -175,6 +173,7 @@ fun HomeScreen(vm: AppViewModel) {
                                 onClick = { vm.play(ch) },
                                 onLongClick = { vm.toggleFavorite(ch) },
                                 favorite = ch.id in settings.favorites,
+                                focusKey = "$title:${ch.id}",
                             )
                         }
                         item(key = "$title-all") { SeeAllCard { vm.open(page) } }
@@ -234,17 +233,12 @@ private fun Hero(
     modifier: Modifier = Modifier,
 ) {
     val nowMs = System.currentTimeMillis()
-    // The tvOS top shelf: edge to edge and behind the tab bar, the channel's artwork blurred into
-    // the background on the right, fading into the page below.
+    // The tvOS top shelf: edge to edge, the channel's colours glowing behind its logo,
+    // fading into the page below.
     Box(modifier.fillMaxWidth().height(ShelfHeight).ambientBackdrop(ch.id)) {
-        ChannelArt(
-            ch,
-            Modifier.align(Alignment.CenterEnd).fillMaxHeight().aspectRatio(1.25f).blur(48.dp).graphicsLayer { alpha = 0.3f },
-            corner = 0.dp,
-        )
-        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Tok.Bg.copy(alpha = 0.92f), 0.55f to Tok.Bg.copy(alpha = 0.35f), 1f to Color.Transparent)))
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Tok.Bg.copy(alpha = 0.85f), 0.6f to Tok.Bg.copy(alpha = 0.2f), 1f to Color.Transparent)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Tok.Bg)))
-        ChannelArt(ch, Modifier.align(Alignment.BottomEnd).padding(end = Tok.SafeH, bottom = Tok.Sp2xl).size(200.dp), corner = Tok.RL)
+        ChannelArt(ch, Modifier.align(Alignment.BottomEnd).padding(end = Tok.SafeH, bottom = Tok.Sp2xl).size(200.dp), corner = Tok.RL, plain = true)
         Row(Modifier.fillMaxSize().padding(start = Tok.SafeH, end = Tok.SafeH + 200.dp + Tok.Sp2xl, top = Tok.SafeV, bottom = Tok.Sp2xl)) {
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Bottom) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tok.SpS)) {
