@@ -3,12 +3,13 @@
 # livTvee
 
 **Live TV, beautifully. Samsung TV Plus, JioTV and thousands of free channels in one fast,
-native desktop app for Windows, macOS and Linux.**
+native app for Windows, macOS, Linux and Android TV.**
 
 [![CI](https://github.com/habitual69/livTvee/actions/workflows/ci.yml/badge.svg)](https://github.com/habitual69/livTvee/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
-![Platforms: Windows, macOS, Linux](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6.svg)
+![Platforms: Windows, macOS, Linux, Android TV](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20TV-0078D6.svg)
 ![Built with Rust](https://img.shields.io/badge/built%20with-Rust%20%2B%20egui-B7410E.svg)
+![Android TV app in Kotlin](https://img.shields.io/badge/Android%20TV-Kotlin%20%2B%20Compose-3DDC84.svg)
 
 [Downloads](https://habitual69.github.io/livTvee/#download) · [Features](#features) · [Install](#install) · [Build](#build-from-source) · [Privacy](#where-your-data-lives) · [Contributing](#contributing)
 
