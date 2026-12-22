@@ -218,6 +218,13 @@ the [Code of Conduct](CODE_OF_CONDUCT.md).
 Report security problems privately, as described in [SECURITY.md](SECURITY.md), not in public
 issues.
 
+### Contributors
+
+- [@habitual69](https://github.com/habitual69): creator and maintainer.
+- [Claude](https://claude.com/claude-code) by Anthropic: AI pair programmer. Claude co-wrote
+  much of the desktop app, the Android TV app, the website and the release pipeline. Its commits
+  carry a `Co-Authored-By: Claude` line.
+
 ## License
 
 livTvee is dual-licensed under either of
