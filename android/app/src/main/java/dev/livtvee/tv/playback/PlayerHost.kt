@@ -3,6 +3,7 @@ package dev.livtvee.tv.playback
 import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -35,7 +36,8 @@ import kotlinx.coroutines.flow.asStateFlow
 class PlayerHost(context: Context) {
     enum class Status { Idle, Buffering, Playing, Error }
 
-    data class AudioTrack(val index: Int, val label: String, val selected: Boolean)
+    /** One audio track: [label] is the language or the stream's own name, [detail] the format. */
+    data class AudioTrack(val index: Int, val label: String, val detail: String, val selected: Boolean)
 
     data class State(
         val status: Status = Status.Idle,
@@ -204,10 +206,41 @@ class PlayerHost(context: Context) {
 
     private fun audioGroups() = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.isSupported }
 
-    private fun audioTracks(): List<AudioTrack> = audioGroups().mapIndexed { i, g ->
-        val f = g.getTrackFormat(0)
+    /**
+     * The audio choices, one per language and format. DASH streams (JioTV, Sony) often list the
+     * same commentary at two or three bitrates as separate tracks; those merge into one entry,
+     * which plays the best of them. [AudioTrack.index] is that track's place in [audioGroups].
+     */
+    private fun audioTracks(): List<AudioTrack> {
+        val groups = audioGroups()
+        val choices = groups.mapIndexed { i, g -> Triple(i, g, describe(g.getTrackFormat(0), i)) }
+        return choices.groupBy { it.third }.values.map { same ->
+            val best = same.maxBy { (_, g, _) -> g.getTrackFormat(0).bitrate }
+            val (label, detail) = best.third
+            AudioTrack(best.first, label, detail, same.any { (_, g, _) -> g.isSelected })
+        }
+    }
+
+    /** A track's name ("Hindi", the stream's own label) and format ("Stereo · AAC"). */
+    private fun describe(f: Format, i: Int): Pair<String, String> {
         val lang = f.language?.let { java.util.Locale.forLanguageTag(it).displayLanguage }?.takeIf { it.isNotBlank() && it != "und" }
-        AudioTrack(i, f.label ?: lang ?: "Track ${i + 1}", g.isSelected)
+        // Streams often name tracks with a bare code ("hin"); show the language instead.
+        val label = f.label?.takeIf { it.isNotBlank() && it.length > 3 } ?: lang ?: f.label ?: "Track ${i + 1}"
+        val channels = when (f.channelCount) {
+            1 -> "Mono"
+            2 -> "Stereo"
+            6 -> "5.1"
+            8 -> "7.1"
+            Format.NO_VALUE -> null
+            else -> "${f.channelCount} channels"
+        }
+        val codec = when (f.sampleMimeType) {
+            MimeTypes.AUDIO_AC3 -> "Dolby Digital"
+            MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_E_AC3_JOC -> "Dolby Digital Plus"
+            MimeTypes.AUDIO_AAC -> "AAC"
+            else -> null
+        }
+        return label to listOfNotNull(channels, codec).joinToString(" · ")
     }
 
     fun setCaptions(on: Boolean) {

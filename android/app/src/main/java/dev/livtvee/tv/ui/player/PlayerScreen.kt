@@ -54,6 +54,14 @@ import androidx.media3.ui.PlayerView
 import androidx.tv.material3.Button
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.Icons
+import androidx.tv.material3.Icon
+import androidx.tv.material3.LocalContentColor
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Surface
+import androidx.compose.ui.window.Dialog
 import dev.livtvee.tv.ui.components.ChannelArt
 import dev.livtvee.tv.app.AppViewModel
 import dev.livtvee.tv.core.Channel
@@ -89,6 +97,7 @@ fun PlayerScreen(vm: AppViewModel) {
     var hud by remember { mutableStateOf(true) }
     var poke by remember { mutableIntStateOf(0) }
     var fill by remember { mutableStateOf(false) }
+    var audioMenu by remember { mutableStateOf(false) }
     val rootFocus = remember { FocusRequester() }
     val hudFocus = remember { FocusRequester() }
 
@@ -97,8 +106,9 @@ fun PlayerScreen(vm: AppViewModel) {
         hud = true
         poke++
     }
-    LaunchedEffect(hud, poke) {
-        if (hud) {
+    LaunchedEffect(hud, poke, audioMenu) {
+        // The HUD stays while the audio list is open.
+        if (hud && !audioMenu) {
             delay(6000)
             hud = false
         }
@@ -170,7 +180,7 @@ fun PlayerScreen(vm: AppViewModel) {
                     favorite = ch.id in settings.favorites,
                     fill = fill,
                     firstButton = hudFocus,
-                    onAudio = { idx -> vm.player.selectAudio(idx) },
+                    onAudio = { audioMenu = true },
                     onQuality = { vm.setQuality(it) },
                     onFill = { fill = !fill },
                     onFavorite = { vm.toggleFavorite(ch) },
@@ -180,6 +190,21 @@ fun PlayerScreen(vm: AppViewModel) {
                 )
             }
         }
+    }
+
+    if (audioMenu && state.audioTracks.size > 1) {
+        AudioPicker(
+            tracks = state.audioTracks,
+            onPick = { idx ->
+                vm.player.selectAudio(idx)
+                audioMenu = false
+                poke++
+            },
+            onDismiss = {
+                audioMenu = false
+                poke++
+            },
+        )
     }
 }
 
@@ -231,7 +256,7 @@ private fun Hud(
     favorite: Boolean,
     fill: Boolean,
     firstButton: FocusRequester,
-    onAudio: (Int) -> Unit,
+    onAudio: () -> Unit,
     onQuality: (Quality) -> Unit,
     onFill: () -> Unit,
     onFavorite: () -> Unit,
@@ -296,7 +321,7 @@ private fun Hud(
                 Button(onClick = onFill, colors = hudButtonColors()) { Text(if (fill) "Fill" else "Fit") }
                 if (state.audioTracks.size > 1) {
                     val cur = state.audioTracks.indexOfFirst { it.selected }.coerceAtLeast(0)
-                    Button(onClick = { onAudio((cur + 1) % state.audioTracks.size) }, colors = hudButtonColors()) {
+                    Button(onClick = onAudio, colors = hudButtonColors()) {
                         Text("Audio: ${state.audioTracks[cur].label}")
                     }
                 }
@@ -304,6 +329,53 @@ private fun Hud(
                     Button(onClick = onCaptions, colors = hudButtonColors()) { Text(if (state.captionsOn) "Captions: On" else "Captions: Off") }
                 }
                 Button(onClick = onSleep, colors = hudButtonColors()) { Text(sleepLabel) }
+            }
+        }
+    }
+}
+
+/**
+ * The audio list: every track the channel offers (language and format), the playing one ticked.
+ * Many JioTV channels carry several languages, e.g. sports commentary.
+ */
+@Composable
+private fun AudioPicker(tracks: List<PlayerHost.AudioTrack>, onPick: (Int) -> Unit, onDismiss: () -> Unit) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { first.tryFocus() }
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .width(360.dp)
+                .clip(RoundedCornerShape(Tok.RL + 6.dp))
+                .background(Tok.Popover)
+                .padding(Tok.SpL),
+            verticalArrangement = Arrangement.spacedBy(Tok.SpXs),
+        ) {
+            Text("Audio", style = MaterialTheme.typography.titleLarge, color = Tok.Text, modifier = Modifier.padding(start = Tok.SpS, bottom = Tok.SpS))
+            val chosen = tracks.indexOfFirst { it.selected }.coerceAtLeast(0)
+            tracks.forEachIndexed { i, t ->
+                Surface(
+                    onClick = { onPick(t.index) },
+                    modifier = Modifier.fillMaxWidth().then(if (i == chosen) Modifier.focusRequester(first) else Modifier),
+                    shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(Tok.RM)),
+                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
+                    colors = ClickableSurfaceDefaults.colors(
+                        containerColor = Color.Transparent,
+                        contentColor = Tok.Text,
+                        focusedContainerColor = Tok.Accent,
+                        focusedContentColor = Tok.Ink,
+                    ),
+                ) {
+                    Row(Modifier.padding(horizontal = Tok.SpM, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(t.label, style = MaterialTheme.typography.titleSmall)
+                            if (t.detail.isNotEmpty()) {
+                                Text(t.detail, style = MaterialTheme.typography.bodySmall, color = LocalContentColor.current.copy(alpha = 0.7f))
+                            }
+                        }
+                        if (t.selected) Icon(Icons.Filled.Check, contentDescription = "Playing", modifier = Modifier.size(20.dp))
+                    }
+                }
             }
         }
     }
