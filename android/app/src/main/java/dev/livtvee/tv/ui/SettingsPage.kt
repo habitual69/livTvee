@@ -57,6 +57,7 @@ private enum class SettingsDialog { Countries, AddPlaylist, AddGuide }
 fun SettingsPage(vm: AppViewModel) {
     val s by vm.settings.collectAsStateWithLifecycle()
     val sources by vm.sources.collectAsStateWithLifecycle()
+    val update by vm.update.collectAsStateWithLifecycle()
     var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
     val first = remember { FocusRequester() }
     AutoFocus(first)
@@ -173,6 +174,44 @@ fun SettingsPage(vm: AppViewModel) {
         item { SettingRow("Clear favourites", vm::clearFavorites, value = "${s.favorites.size}") }
         item { SettingRow("Clear recently watched", vm::clearRecents, value = "${s.recent.size}") }
         item { SettingRow("Clear reminders", vm::clearReminders, value = "${s.reminders.size}") }
+
+        item { Section("Updates") }
+        item {
+            when (val u = update) {
+                is AppViewModel.Update.Available -> SettingRow(
+                    "Install livTvee ${u.info.version}",
+                    vm::installUpdate,
+                    detail = "You have ${BuildConfig.VERSION_NAME}. " +
+                        (if (u.info.sizeBytes > 0) "%.1f MB. ".format(u.info.sizeBytes / 1_048_576.0) else "") +
+                        "Downloads from GitHub and opens the installer.",
+                    value = "Update",
+                )
+                is AppViewModel.Update.Downloading -> SettingRow(
+                    "Downloading livTvee ${u.info.version}",
+                    {},
+                    detail = "The installer opens when the download is done.",
+                    value = "${(u.progress * 100).toInt()} %",
+                )
+                else -> SettingRow(
+                    "Check for updates",
+                    { vm.checkForUpdate() },
+                    detail = when (u) {
+                        is AppViewModel.Update.Failed -> u.message
+                        AppViewModel.Update.UpToDate -> "livTvee ${BuildConfig.VERSION_NAME} is the newest version."
+                        else -> "New versions are published on GitHub."
+                    },
+                    value = if (u is AppViewModel.Update.Checking) "Checking…" else null,
+                )
+            }
+        }
+        item {
+            SwitchRow(
+                "Check for updates automatically",
+                s.updateChecks,
+                vm::setUpdateChecks,
+                detail = "When livTvee starts, and tells you when a new version is out.",
+            )
+        }
 
         item { Section("About") }
         item {

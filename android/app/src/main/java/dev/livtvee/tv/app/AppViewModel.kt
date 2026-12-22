@@ -3,6 +3,7 @@ package dev.livtvee.tv.app
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.livtvee.tv.BuildConfig
 import dev.livtvee.tv.core.AppSettings
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import dev.livtvee.tv.core.Channel
@@ -78,6 +79,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val seconds: Int = 4,
         val id: Long = System.nanoTime(),
     )
+
+    /** Where the in-app update is. */
+    sealed interface Update {
+        data object Idle : Update
+        data object Checking : Update
+        data object UpToDate : Update
+        data class Available(val info: UpdateInfo) : Update
+        data class Downloading(val info: UpdateInfo, val progress: Float) : Update
+        data class Failed(val message: String) : Update
+    }
 
     data class Sources(
         val samsung: List<Channel> = emptyList(),
@@ -166,9 +177,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var iptvJob: Job? = null
     private var sleepJob: Job? = null
 
+    private val _update = MutableStateFlow<Update>(Update.Idle)
+    val update: StateFlow<Update> = _update.asStateFlow()
+
     init {
         refresh()
         startReminderTicker()
+        autoCheckForUpdate()
         val s = _settings.value
         if (s.resumeLastOnLaunch) s.lastChannelId?.let(::playWhenLoaded)
     }
@@ -604,6 +619,82 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         s.copy(customPlaylists = s.customPlaylists + CustomPlaylist(name.ifBlank { "My playlist" }, url.trim(), guide?.trim()?.ifBlank { null }))
     }
 
+    // ---- updates -----------------------------------------------------------------------
+
+    /** A quiet check a little after start, at most every [UPDATE_CHECK_EVERY_MS]. */
+    private fun autoCheckForUpdate() {
+        val s = _settings.value
+        if (!s.updateChecks || System.currentTimeMillis() - s.lastUpdateCheckMs < UPDATE_CHECK_EVERY_MS) return
+        viewModelScope.launch {
+            delay(UPDATE_CHECK_DELAY_MS)
+            checkForUpdate(manual = false)
+        }
+    }
+
+    /** Asks GitHub for the latest release. [manual] checks also say when nothing is new. */
+    fun checkForUpdate(manual: Boolean = true) {
+        if (_update.value is Update.Checking || _update.value is Update.Downloading) return
+        _update.value = Update.Checking
+        viewModelScope.launch {
+            val result = runCatching { Updates.check(BuildConfig.VERSION_NAME) }
+            updateSettings { it.copy(lastUpdateCheckMs = System.currentTimeMillis()) }
+            result.onSuccess { info ->
+                if (info == null) {
+                    _update.value = Update.UpToDate
+                    if (manual) showNotice("livTvee is up to date", "You have the newest version, ${BuildConfig.VERSION_NAME}.")
+                } else {
+                    _update.value = Update.Available(info)
+                    showNotice(
+                        "livTvee ${info.version} is available",
+                        "You have ${BuildConfig.VERSION_NAME}. Update to get the newest features and fixes.",
+                        "Update",
+                        ::installUpdate,
+                        seconds = 20,
+                    )
+                }
+            }.onFailure { e ->
+                _update.value = Update.Failed("Couldn't check for updates. ${Http.describe(e)}")
+                if (manual) showNotice("Couldn't check for updates", Http.describe(e))
+            }
+        }
+    }
+
+    /** Downloads the available update and opens Android's installer. */
+    fun installUpdate() {
+        val info = when (val u = _update.value) {
+            is Update.Available -> u.info
+            else -> return
+        }
+        val ctx = getApplication<Application>()
+        _update.value = Update.Downloading(info, 0f)
+        showNotice("Downloading livTvee ${info.version}", "The installer opens when the download is done.", seconds = 6)
+        viewModelScope.launch {
+            runCatching { Updates.download(info, ctx.cacheDir) { p -> _update.value = Update.Downloading(info, p) } }
+                .onSuccess { apk ->
+                    _update.value = Update.Available(info)
+                    when (Updates.install(ctx, apk)) {
+                        Updates.InstallStart.Opened -> Unit
+                        Updates.InstallStart.NeedsPermission -> showNotice(
+                            "Allow livTvee to install updates",
+                            "Turn on the permission, come back and choose Update again.",
+                            seconds = 12,
+                        )
+                        Updates.InstallStart.Unsupported -> showNotice(
+                            "This TV can't install from livTvee",
+                            "Download the new version from the livTvee releases page on GitHub instead.",
+                            seconds = 12,
+                        )
+                    }
+                }
+                .onFailure { e ->
+                    _update.value = Update.Available(info)
+                    showNotice("The update didn't download", e.message?.takeIf { e is java.io.IOException && it.startsWith("The ") } ?: Http.describe(e))
+                }
+        }
+    }
+
+    fun setUpdateChecks(on: Boolean) = updateSettings { it.copy(updateChecks = on) }
+
     fun showNotice(
         title: String,
         message: String,
@@ -636,3 +727,5 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 }
 
 private const val JIO_EPG_PREFETCH = 36
+private const val UPDATE_CHECK_EVERY_MS = 6 * 60 * 60 * 1000L
+private const val UPDATE_CHECK_DELAY_MS = 10_000L
