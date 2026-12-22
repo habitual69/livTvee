@@ -56,3 +56,28 @@ jobs:
 
       - name: Release build
         run: cargo build --release --locked
+
+  android:
+    name: Android TV
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Lint, tests and debug build
+        run: ./gradlew --no-daemon lint testDebugUnitTest assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: livtvee-android-tv-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
