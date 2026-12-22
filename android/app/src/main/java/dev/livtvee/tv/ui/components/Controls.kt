@@ -228,4 +228,5 @@ fun EmptyNote(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-val CardWidth = 128.dp
+/** Channel cards are 16:9, like the Apple TV app's rows. */
+val CardWidth = 200.dp

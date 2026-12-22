@@ -301,8 +301,8 @@ fun ChannelGrid(
     LazyVerticalGrid(
         columns = GridCells.Adaptive(CardWidth),
         contentPadding = PaddingValues(start = startPadding, end = Tok.SafeH, top = Tok.SpS, bottom = Tok.SafeV),
-        horizontalArrangement = Arrangement.spacedBy(Tok.SpL),
-        verticalArrangement = Arrangement.spacedBy(Tok.SpL),
+        horizontalArrangement = Arrangement.spacedBy(Tok.SpXl),
+        verticalArrangement = Arrangement.spacedBy(Tok.SpXl),
         modifier = modifier.fillMaxSize(),
     ) {
         items(channels, key = { it.id }) { ch ->
@@ -312,8 +312,8 @@ fun ChannelGrid(
                 onClick = { vm.play(ch) },
                 onLongClick = { vm.toggleFavorite(ch) },
                 favorite = ch.id in favorites,
-                width = CardWidth,
-                modifier = Modifier.fillMaxWidth().then(if (ch == channels.first()) Modifier.focusRequester(first) else Modifier),
+                width = null,
+                modifier = Modifier.then(if (ch == channels.first()) Modifier.focusRequester(first) else Modifier),
             )
         }
     }

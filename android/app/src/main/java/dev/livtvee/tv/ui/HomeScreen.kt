@@ -202,7 +202,7 @@ private fun SectionHeader(title: String, detail: String? = null) {
 private fun SeeAllCard(onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        modifier = Modifier.width(CardWidth).aspectRatio(1f),
+        modifier = Modifier.width(CardWidth).aspectRatio(16f / 9f),
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(Tok.RL)),
         scale = ClickableSurfaceDefaults.scale(focusedScale = CardLift),
         glow = ClickableSurfaceDefaults.glow(focusedGlow = LiftShadow),

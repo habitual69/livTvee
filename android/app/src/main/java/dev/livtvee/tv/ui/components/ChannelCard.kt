@@ -3,6 +3,7 @@ package dev.livtvee.tv.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.aspectRatio
@@ -26,6 +27,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
@@ -51,15 +54,16 @@ fun ChannelCard(
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
     favorite: Boolean = false,
-    width: Dp = CardWidth,
+    /** Null fills the parent (a grid cell). */
+    width: Dp? = CardWidth,
     focusKey: String = channel.id,
 ) {
     var focused by remember { mutableStateOf(false) }
-    Column(modifier.width(width), verticalArrangement = Arrangement.spacedBy(Tok.SpS)) {
+    Column(modifier.then(if (width != null) Modifier.width(width) else Modifier.fillMaxWidth()), verticalArrangement = Arrangement.spacedBy(Tok.SpS)) {
         Card(
             onClick = onClick,
             onLongClick = onLongClick,
-            modifier = Modifier.fillMaxWidth().aspectRatio(1f).rememberFocus(focusKey).onFocusChanged { focused = it.isFocused },
+            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).rememberFocus(focusKey).onFocusChanged { focused = it.isFocused },
             shape = CardDefaults.shape(RoundedCornerShape(Tok.RL)),
             colors = CardDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.Transparent),
             scale = CardDefaults.scale(focusedScale = CardLift),
@@ -69,14 +73,6 @@ fun ChannelCard(
             Box(Modifier.fillMaxSize()) {
                 ChannelArt(channel, Modifier.fillMaxSize())
                 ChannelBadges(channel, Modifier.align(Alignment.BottomStart).padding(Tok.SpS))
-                channel.channelNo?.let {
-                    Text(
-                        "$it",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Tok.Text,
-                        modifier = Modifier.align(Alignment.TopStart).padding(Tok.SpS),
-                    )
-                }
                 if (favorite) {
                     Icon(
                         Icons.Filled.Favorite,
@@ -88,21 +84,37 @@ fun ChannelCard(
                 FocusSheen(focused)
             }
         }
-        Column(Modifier.padding(horizontal = 2.dp)) {
-            Text(
-                channel.name,
-                style = MaterialTheme.typography.titleSmall,
-                color = if (focused) Color.White else Tok.Text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                subtitle?.takeIf { it.isNotBlank() } ?: channel.group.ifBlank { channel.provider.label },
-                style = MaterialTheme.typography.bodySmall,
-                color = Tok.Text2,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        // The Apple TV "Top Charts" caption: the channel number large and grey, the name and
+        // what's on beside it.
+        Row(Modifier.padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            channel.channelNo?.let {
+                Text(
+                    "$it",
+                    fontFamily = Tok.Inter,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = if (it >= 1000) 26.sp else 32.sp,
+                    lineHeight = 34.sp,
+                    color = if (focused) Tok.Text2 else Tok.Muted,
+                    maxLines = 1,
+                    modifier = Modifier.padding(end = 10.dp),
+                )
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    channel.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (focused) Color.White else Tok.Text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    subtitle?.takeIf { it.isNotBlank() } ?: channel.group.ifBlank { channel.provider.label },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Tok.Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
