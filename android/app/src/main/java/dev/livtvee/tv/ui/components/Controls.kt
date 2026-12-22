@@ -228,4 +228,4 @@ fun EmptyNote(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-val CardWidth = 172.dp
+val CardWidth = 128.dp

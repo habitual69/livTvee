@@ -36,6 +36,7 @@ import java.util.Locale
 fun SearchPage(vm: AppViewModel) {
     val sources by vm.sources.collectAsStateWithLifecycle()
     val epg by vm.epg.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
     val field = remember { FocusRequester() }
     LaunchedEffect(Unit) { field.tryFocus() }
@@ -78,7 +79,7 @@ fun SearchPage(vm: AppViewModel) {
             })
         }
         when {
-            results.isNotEmpty() -> ChannelGrid(vm, results, epg)
+            results.isNotEmpty() -> ChannelGrid(vm, results, epg, settings.favorites, startPadding = Tok.SafeH)
             q.length >= 2 -> EmptyNote("Nothing matches \"${query.trim()}\".")
             else -> EmptyNote("Type at least two letters.")
         }
