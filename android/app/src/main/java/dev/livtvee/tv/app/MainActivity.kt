@@ -11,11 +11,28 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Star
+import dev.livtvee.tv.R
+import kotlinx.coroutines.delay
+import java.text.DateFormat
+import java.util.Date
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.draw.alpha
+import dev.livtvee.tv.ui.components.LocalPageAutoFocus
+import dev.livtvee.tv.ui.components.LocalTopInset
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
@@ -27,26 +44,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +72,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.nativeKeyCode
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.ClickableSurfaceDefaults
@@ -120,18 +130,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** Menu pages in order; JioTV joins with its sign-in in the next milestone. */
-private val menu: List<Pair<Page, ImageVector>> = listOf(
-    Page.Home to Icons.Filled.Home,
-    Page.Guide to Icons.Filled.DateRange,
-    Page.Search to Icons.Filled.Search,
-    Page.Samsung to Icons.Filled.PlayArrow,
-    Page.Iptv to Icons.AutoMirrored.Filled.List,
-    Page.Hd to Icons.Filled.Star,
-    Page.Favourites to Icons.Filled.Favorite,
-    Page.Settings to Icons.Filled.Settings,
-)
-
 @Composable
 private fun App(vm: AppViewModel) {
     val page by vm.page.collectAsStateWithLifecycle()
@@ -179,86 +177,143 @@ private fun App(vm: AppViewModel) {
     }
 }
 
-/** The side menu and the chosen page beside it. */
+/**
+ * The tvOS 18 layout: the page fills the screen, and a floating glass sidebar slides in from the
+ * left when you press Left at the page's edge or Back. Moving through the sidebar opens each page.
+ */
 @Composable
 private fun Shell(vm: AppViewModel, page: Page) {
-    val content = remember { FocusRequester() }
-    var menuOpen by remember { mutableStateOf(false) }
-    var moved by remember { mutableIntStateOf(0) }
-    BackHandler(enabled = page != Page.Home) { vm.open(Page.Home) }
-    // After choosing a page, focus goes to it (each page also focuses its own first item).
-    LaunchedEffect(moved) {
-        if (moved > 0) {
-            withFrameNanos { }
-            withFrameNanos { }
-            if (menuOpen) content.tryFocus() // the page didn't take focus itself
-        }
+    val current = remember { FocusRequester() }
+    var menuFocused by remember { mutableStateOf(false) }
+    // Android focuses the top-left item at start, which would be the sidebar: keep it out of
+    // reach until the page has had focus once.
+    var armed by remember { mutableStateOf(false) }
+    // Back from a page opens the sidebar; Back in the sidebar goes Home, then leaves the app.
+    BackHandler(enabled = !menuFocused || page != Page.Home) {
+        if (!menuFocused) current.tryFocus() else vm.open(Page.Home)
     }
+    val scrim by animateFloatAsState(if (menuFocused) 1f else 0f, tween(motionMs(Tok.MotionBase)), label = "scrim")
 
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().padding(start = MenuClosed).focusRequester(content).focusGroup()) {
-            when (page) {
-                Page.Home -> HomeScreen(vm)
-                Page.Guide -> GuidePage(vm)
-                Page.Search -> SearchPage(vm)
-                Page.Settings -> SettingsPage(vm)
-                Page.JioTv -> Unit
-                else -> ChannelsPage(vm, page)
+        CompositionLocalProvider(LocalPageAutoFocus provides !menuFocused, LocalTopInset provides Tok.SafeV) {
+            Box(Modifier.fillMaxSize().onFocusChanged { if (it.hasFocus) armed = true }.focusGroup()) {
+                when (page) {
+                    Page.Home -> HomeScreen(vm)
+                    Page.Guide -> GuidePage(vm)
+                    Page.Search -> SearchPage(vm)
+                    Page.Settings -> SettingsPage(vm)
+                    Page.JioTv -> Unit
+                    else -> ChannelsPage(vm, page)
+                }
             }
         }
-        AnimatedVisibility(menuOpen, enter = fadeIn(tween(motionMs(Tok.MotionFast))), exit = fadeOut(tween(motionMs(Tok.MotionFast)))) {
-            Box(Modifier.fillMaxSize().background(Color(0xB3000000)))
+        if (scrim > 0f) {
+            Box(
+                Modifier.fillMaxSize().graphicsLayer { alpha = scrim }
+                    .background(Brush.horizontalGradient(0f to Color(0xE6000000), 0.55f to Color(0x66000000), 1f to Color(0x33000000))),
+            )
         }
-        SideMenu(page, menuOpen, { menuOpen = it }) {
-            vm.open(it)
-            moved++
-        }
+        Sidebar(page, current, menuFocused, armed, { menuFocused = it }, vm::open)
     }
 }
 
-private val MenuClosed = 72.dp
-private val MenuOpen = 232.dp
+private class MenuItem(val page: Page, val icon: ImageVector, val label: String = page.label)
 
-/** Icons down the left; it widens with names while focused and opens on the current page. */
+private val mainItems = listOf(
+    MenuItem(Page.Search, Icons.Filled.Search),
+    MenuItem(Page.Home, Icons.Filled.Home, "Discover"),
+    MenuItem(Page.Guide, Icons.Filled.DateRange),
+    MenuItem(Page.Favourites, Icons.Filled.Favorite),
+)
+
+/** The "Channels & Apps" part of the tvOS sidebar: one entry per source. */
+private val sourceItems = listOf(
+    MenuItem(Page.Samsung, Icons.Filled.PlayArrow),
+    MenuItem(Page.Iptv, Icons.AutoMirrored.Filled.List),
+    MenuItem(Page.Hd, Icons.Filled.Star),
+)
+
 @Composable
-private fun SideMenu(page: Page, open: Boolean, onOpenChange: (Boolean) -> Unit, onPick: (Page) -> Unit) {
-    val current = remember { FocusRequester() }
-    val width by animateDpAsState(if (open) MenuOpen else MenuClosed, tween(motionMs(Tok.MotionBase)), label = "menu")
+private fun Sidebar(
+    page: Page,
+    current: FocusRequester,
+    visible: Boolean,
+    reachable: Boolean,
+    onFocusChange: (Boolean) -> Unit,
+    onOpen: (Page) -> Unit,
+) {
+    val spec = tween<androidx.compose.ui.unit.Dp>(motionMs(Tok.MotionBase))
+    val shift by animateDpAsState(if (visible) 0.dp else (-(SidebarWidth + Tok.SpL)), spec, label = "sidebar")
+    val clock by produceState(System.currentTimeMillis()) {
+        while (true) {
+            value = System.currentTimeMillis()
+            delay(60_000 - value % 60_000)
+        }
+    }
     Column(
         Modifier
+            .padding(Tok.SpL)
+            .offset { IntOffset(shift.roundToPx(), 0) }
+            .width(SidebarWidth)
             .fillMaxHeight()
-            .width(width)
-            .background(if (open) Tok.Popover else Color.Transparent)
-            .onFocusChanged { onOpenChange(it.hasFocus) }
-            // Entering the menu always lands on the page you're on.
+            .clip(RoundedCornerShape(28.dp))
+            .background(Tok.Glass)
+            .onFocusChanged { onFocusChange(it.hasFocus) }
+            // Coming in from a page lands on the page's own entry.
             .focusProperties { onEnter = { current.tryFocus() } }
             .focusGroup()
-            .padding(vertical = Tok.SafeV, horizontal = Tok.SpM),
-        verticalArrangement = Arrangement.spacedBy(Tok.SpXs, Alignment.CenterVertically),
+            .padding(horizontal = 10.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        menu.forEach { (p, icon) ->
-            val selected = p == page
-            Surface(
-                onClick = { onPick(p) },
-                modifier = Modifier.fillMaxWidth().height(44.dp).then(if (selected) Modifier.focusRequester(current) else Modifier),
-                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(22.dp)),
-                scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-                colors = ClickableSurfaceDefaults.colors(
-                    containerColor = if (selected) Tok.SurfaceBright else Color.Transparent,
-                    contentColor = if (selected) Tok.Text else Tok.Text2,
-                    focusedContainerColor = Tok.Accent,
-                    focusedContentColor = Tok.Ink,
-                ),
-            ) {
-                Row(
-                    Modifier.fillMaxSize().padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Tok.SpL),
-                ) {
-                    Icon(icon, contentDescription = p.label, modifier = Modifier.size(24.dp))
-                    if (open) Text(p.label, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                }
+        Row(Modifier.padding(start = 6.dp, end = 8.dp, bottom = Tok.SpM), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(28.dp).clip(CircleShape).background(Color(0xFF1C1D26))) {
+                Icon(painterResource(R.drawable.ic_launcher_foreground), contentDescription = null, tint = Color.Unspecified, modifier = Modifier.fillMaxSize())
             }
+            Text("livTvee", style = MaterialTheme.typography.titleSmall, color = Tok.Text, modifier = Modifier.padding(start = 10.dp).weight(1f))
+            Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(clock)), style = MaterialTheme.typography.bodySmall, color = Tok.Text2)
+        }
+        mainItems.forEach { SidebarEntry(it, it.page == page, current, reachable, onOpen) }
+        Text("Channels", style = MaterialTheme.typography.labelMedium, color = Tok.Dim, modifier = Modifier.padding(start = 12.dp, top = Tok.SpM, bottom = Tok.SpXs))
+        sourceItems.forEach { SidebarEntry(it, it.page == page, current, reachable, onOpen) }
+        Box(Modifier.weight(1f))
+        SidebarEntry(MenuItem(Page.Settings, Icons.Filled.Settings), page == Page.Settings, current, reachable, onOpen)
+    }
+}
+
+private val SidebarWidth = 220.dp
+
+@Composable
+private fun SidebarEntry(item: MenuItem, selected: Boolean, current: FocusRequester, reachable: Boolean, onOpen: (Page) -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Surface(
+        onClick = { onOpen(item.page) },
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(38.dp)
+            .then(if (selected) Modifier.focusRequester(current) else Modifier)
+            .focusProperties { canFocus = reachable }
+            .onFocusChanged {
+                focused = it.isFocused
+                // tvOS: moving onto an entry opens its page.
+                if (it.isFocused && !selected) onOpen(item.page)
+            },
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (selected) Tok.Material else Color.Transparent,
+            contentColor = Tok.Text,
+            focusedContainerColor = Tok.Accent,
+            focusedContentColor = Tok.Ink,
+        ),
+    ) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(26.dp).clip(CircleShape).background(if (focused) Color(0x1F000000) else Tok.Material),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(item.icon, contentDescription = null, modifier = Modifier.size(15.dp))
+            }
+            Text(item.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, modifier = Modifier.padding(start = 10.dp))
         }
     }
 }

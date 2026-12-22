@@ -2,7 +2,10 @@ package dev.livtvee.tv.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,7 +22,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -27,12 +33,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import dev.livtvee.tv.BuildConfig
+import dev.livtvee.tv.R
 import dev.livtvee.tv.app.AppViewModel
 import dev.livtvee.tv.core.Quality
 import dev.livtvee.tv.ui.components.AppButton
+import dev.livtvee.tv.ui.components.AutoFocus
+import dev.livtvee.tv.ui.components.LocalTopInset
 import dev.livtvee.tv.ui.components.SettingRow
 import dev.livtvee.tv.ui.components.SwitchRow
 import dev.livtvee.tv.ui.components.TextInput
@@ -49,7 +59,7 @@ fun SettingsPage(vm: AppViewModel) {
     val sources by vm.sources.collectAsStateWithLifecycle()
     var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
     val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { first.tryFocus() }
+    AutoFocus(first)
 
     val countries = vm.iptvCountries(s)
     val countryText = when {
@@ -59,11 +69,25 @@ fun SettingsPage(vm: AppViewModel) {
         else -> "${countries.size} countries"
     }
 
-    Column(Modifier.fillMaxSize()) {
-    PageTitle("Settings")
+    // tvOS Settings: the app's mark large on the left, the list on the right.
+    Row(Modifier.fillMaxSize()) {
+    Column(
+        Modifier.weight(0.4f).fillMaxHeight().padding(start = Tok.SafeH),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(
+            Modifier.size(150.dp).clip(RoundedCornerShape(34.dp)).background(Color(0xFF1C1D26)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(painterResource(R.drawable.ic_launcher_foreground), contentDescription = null, tint = Color.Unspecified, modifier = Modifier.fillMaxSize())
+        }
+        Text("Settings", style = MaterialTheme.typography.headlineSmall, color = Tok.Text, modifier = Modifier.padding(top = Tok.SpXl))
+        Text("livTvee ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium, color = Tok.Dim, modifier = Modifier.padding(top = Tok.SpXs))
+    }
     LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = Tok.SafeH, end = Tok.SafeH, bottom = Tok.SafeV),
+        Modifier.weight(0.6f).fillMaxHeight(),
+        contentPadding = PaddingValues(start = Tok.SpXl, end = Tok.SafeH, top = LocalTopInset.current, bottom = Tok.SafeV),
         verticalArrangement = Arrangement.spacedBy(Tok.SpS),
     ) {
         item { Section("Playback") }

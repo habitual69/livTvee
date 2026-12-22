@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,6 +24,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.livtvee.tv.app.AppViewModel
 import dev.livtvee.tv.ui.components.AppButton
+import dev.livtvee.tv.ui.components.AutoFocus
 import dev.livtvee.tv.ui.components.EmptyNote
 import dev.livtvee.tv.ui.components.TextInput
 import dev.livtvee.tv.ui.components.tryFocus
@@ -39,7 +39,7 @@ fun SearchPage(vm: AppViewModel) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
     val field = remember { FocusRequester() }
-    LaunchedEffect(Unit) { field.tryFocus() }
+    AutoFocus(field)
 
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { query = it }

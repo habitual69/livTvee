@@ -54,7 +54,9 @@ import dev.livtvee.tv.core.EpgProgram
 import dev.livtvee.tv.ui.components.ActivityIndicator
 import dev.livtvee.tv.ui.components.CardWidth
 import dev.livtvee.tv.ui.components.ChannelCard
+import dev.livtvee.tv.ui.components.AutoFocus
 import dev.livtvee.tv.ui.components.EmptyNote
+import dev.livtvee.tv.ui.components.LocalTopInset
 import dev.livtvee.tv.ui.components.flagEmoji
 import dev.livtvee.tv.ui.components.tryFocus
 import dev.livtvee.tv.ui.theme.Tok
@@ -65,7 +67,7 @@ private const val ALL = "All"
 @Composable
 fun PageTitle(title: String, detail: String? = null, loading: Boolean = false, trailing: @Composable () -> Unit = {}) {
     Row(
-        Modifier.fillMaxWidth().padding(start = Tok.SafeH, end = Tok.SafeH, top = Tok.SafeV),
+        Modifier.fillMaxWidth().padding(start = Tok.SafeH, end = Tok.SafeH, top = LocalTopInset.current),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Tok.SpL),
     ) {
@@ -286,7 +288,7 @@ fun ChannelGrid(
 ) {
     val now = System.currentTimeMillis()
     val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { if (focusFirst) first.tryFocus() }
+    if (focusFirst) AutoFocus(first)
     LazyVerticalGrid(
         columns = GridCells.Adaptive(CardWidth),
         contentPadding = PaddingValues(start = startPadding, end = Tok.SafeH, top = Tok.SpS, bottom = Tok.SafeV),

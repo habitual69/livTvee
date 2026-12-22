@@ -58,6 +58,7 @@ import dev.livtvee.tv.core.Provider
 import dev.livtvee.tv.ui.components.AppButton
 import dev.livtvee.tv.ui.components.ChoiceRow
 import dev.livtvee.tv.ui.components.EmptyNote
+import dev.livtvee.tv.ui.components.LocalPageAutoFocus
 import dev.livtvee.tv.ui.components.tryFocus
 import dev.livtvee.tv.ui.theme.Tok
 import java.text.DateFormat
@@ -115,8 +116,9 @@ fun GuidePage(vm: AppViewModel) {
     val end = start + WINDOW
     val firstTile = remember { FocusRequester() }
     var focusedOnce by remember { mutableStateOf(false) }
+    val autoFocus = LocalPageAutoFocus.current
     LaunchedEffect(channels.isNotEmpty()) {
-        if (channels.isNotEmpty() && !focusedOnce) {
+        if (channels.isNotEmpty() && !focusedOnce && autoFocus) {
             withFrameNanos { } // let the list lay out its first row
             firstTile.tryFocus()
             focusedOnce = true

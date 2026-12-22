@@ -3,7 +3,8 @@ package dev.livtvee.tv.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -59,9 +61,9 @@ fun ChannelCard(
             modifier = Modifier.fillMaxWidth().aspectRatio(1f).onFocusChanged { focused = it.isFocused },
             shape = CardDefaults.shape(RoundedCornerShape(Tok.RL)),
             colors = CardDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.Transparent),
-            scale = CardDefaults.scale(focusedScale = 1.08f),
+            scale = CardDefaults.scale(focusedScale = CardLift),
             border = CardDefaults.border(border = Border.None, focusedBorder = Border.None, pressedBorder = Border.None),
-            glow = CardDefaults.glow(glow = Glow.None, focusedGlow = Glow(Tok.Accent.copy(alpha = 0.30f), 16.dp)),
+            glow = CardDefaults.glow(glow = Glow.None, focusedGlow = LiftShadow),
         ) {
             Box(Modifier.fillMaxSize()) {
                 ChannelArt(channel, Modifier.fillMaxSize())
@@ -82,6 +84,7 @@ fun ChannelCard(
                         modifier = Modifier.align(Alignment.TopEnd).padding(Tok.SpS).size(16.dp),
                     )
                 }
+                FocusSheen(focused)
             }
         }
         Column(Modifier.padding(horizontal = 2.dp)) {
@@ -103,7 +106,7 @@ fun ChannelCard(
     }
 }
 
-/** "Continue watching": a wide card with the artwork, the show on now and its progress. */
+/** "Up Next": a 16:9 card, as in the tvOS TV app, with the show's progress across its foot. */
 @Composable
 fun WideChannelCard(
     channel: Channel,
@@ -112,27 +115,53 @@ fun WideChannelCard(
     modifier: Modifier = Modifier,
 ) {
     val nowMs = System.currentTimeMillis()
-    Card(
-        onClick = onClick,
-        modifier = modifier.width(248.dp).height(76.dp),
-        shape = CardDefaults.shape(RoundedCornerShape(Tok.RL)),
-        colors = CardDefaults.colors(containerColor = Tok.Card, focusedContainerColor = Tok.SurfaceBright),
-        scale = CardDefaults.scale(focusedScale = 1.05f),
-        border = CardDefaults.border(border = Border.None, focusedBorder = Border.None, pressedBorder = Border.None),
-        glow = CardDefaults.glow(glow = Glow.None, focusedGlow = Glow(Tok.Accent.copy(alpha = 0.26f), 14.dp)),
-    ) {
-        Row(Modifier.fillMaxSize().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(Tok.SpM), verticalAlignment = Alignment.CenterVertically) {
-            ChannelArt(channel, Modifier.size(56.dp), corner = Tok.RM)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(channel.name, style = MaterialTheme.typography.bodySmall, color = Tok.Text2, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    if (now != null) {
-                        Text("${((now.endMs - nowMs).coerceAtLeast(0) / 60_000)}m left", style = MaterialTheme.typography.labelSmall, color = Tok.Dim)
-                    }
+    var focused by remember { mutableStateOf(false) }
+    Column(modifier.width(WideCardWidth), verticalArrangement = Arrangement.spacedBy(Tok.SpS)) {
+        Card(
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).onFocusChanged { focused = it.isFocused },
+            shape = CardDefaults.shape(RoundedCornerShape(Tok.RL)),
+            colors = CardDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.Transparent),
+            scale = CardDefaults.scale(focusedScale = CardLift),
+            border = CardDefaults.border(border = Border.None, focusedBorder = Border.None, pressedBorder = Border.None),
+            glow = CardDefaults.glow(glow = Glow.None, focusedGlow = LiftShadow),
+        ) {
+            Box(Modifier.fillMaxSize().ambientBackdrop(channel.id)) {
+                ChannelArt(channel, Modifier.align(Alignment.Center).fillMaxHeight(0.62f).aspectRatio(1f), corner = Tok.RM)
+                if (now != null) {
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(36.dp)
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xB3000000)))),
+                    )
+                    ProgressLine(
+                        now.progressAt(nowMs),
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = Tok.SpM, vertical = 10.dp),
+                        height = 3.dp,
+                    )
                 }
-                Text(now?.title ?: channel.name, style = MaterialTheme.typography.titleSmall, color = Tok.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (now != null) ProgressLine(now.progressAt(nowMs), Modifier.fillMaxWidth(), height = 3.dp)
+                FocusSheen(focused)
             }
+        }
+        Column(Modifier.padding(horizontal = 2.dp)) {
+            Text(
+                now?.title ?: channel.name,
+                style = MaterialTheme.typography.titleSmall,
+                color = if (focused) Color.White else Tok.Text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                if (now != null) "${channel.name} · ${((now.endMs - nowMs).coerceAtLeast(0) / 60_000)} min left" else channel.name,
+                style = MaterialTheme.typography.bodySmall,
+                color = Tok.Text2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
+
+val WideCardWidth = 232.dp
