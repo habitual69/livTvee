@@ -105,6 +105,10 @@ data class AppSettings(
     val iptvGuideUrls: List<String> = emptyList(),
     val customPlaylists: List<CustomPlaylist> = emptyList(),
     val reminders: List<Reminder> = emptyList(),
+    /** Look for a newer release on GitHub when the app starts. */
+    val updateChecks: Boolean = true,
+    /** When the last automatic update check ran (epoch ms). */
+    val lastUpdateCheckMs: Long = 0,
 ) {
     companion object {
         const val MAX_RECENT = 24
