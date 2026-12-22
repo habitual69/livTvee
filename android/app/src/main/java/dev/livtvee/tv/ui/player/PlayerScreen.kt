@@ -11,17 +11,18 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,7 +52,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.Button
-import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
@@ -61,6 +61,7 @@ import dev.livtvee.tv.core.EpgProgram
 import dev.livtvee.tv.core.Quality
 import dev.livtvee.tv.playback.PlayerHost
 import dev.livtvee.tv.ui.components.ActivityIndicator
+import dev.livtvee.tv.ui.components.hudButtonColors
 import dev.livtvee.tv.ui.components.tryFocus
 import dev.livtvee.tv.ui.theme.Tok
 import dev.livtvee.tv.ui.theme.motionMs
@@ -82,6 +83,8 @@ fun PlayerScreen(vm: AppViewModel) {
     val state by vm.player.state.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     vm.epg.collectAsStateWithLifecycle().value // recompose when the guide arrives
+    val sleep by vm.sleep.collectAsStateWithLifecycle()
+    val sleepAt by vm.sleepAt.collectAsStateWithLifecycle()
 
     var hud by remember { mutableStateOf(true) }
     var poke by remember { mutableIntStateOf(0) }
@@ -171,6 +174,9 @@ fun PlayerScreen(vm: AppViewModel) {
                     onQuality = { vm.setQuality(it) },
                     onFill = { fill = !fill },
                     onFavorite = { vm.toggleFavorite(ch) },
+                    sleepLabel = sleepLabel(sleep, sleepAt),
+                    onSleep = vm::cycleSleep,
+                    onCaptions = { vm.player.setCaptions(!state.captionsOn) },
                 )
             }
         }
@@ -178,6 +184,13 @@ fun PlayerScreen(vm: AppViewModel) {
 }
 
 private fun AppViewModel.retryOrNothing() = player.retry()
+
+/** "Sleep: Off", then the minutes left once a timer runs. */
+private fun sleepLabel(sleep: AppViewModel.Sleep, at: Long?): String {
+    if (sleep == AppViewModel.Sleep.Off || at == null) return "Sleep: Off"
+    val left = ((at - System.currentTimeMillis()) / 60_000).coerceAtLeast(0) + 1
+    return if (sleep == AppViewModel.Sleep.EndOfProgramme) "Sleep: end of show" else "Sleep: $left min"
+}
 
 @Composable
 private fun TuningCard(ch: Channel, modifier: Modifier) {
@@ -208,13 +221,6 @@ private fun ErrorCard(message: String, onRetry: () -> Unit, modifier: Modifier) 
     }
 }
 
-@Composable
-private fun hudButtonColors() = ButtonDefaults.colors(
-    containerColor = Tok.Surface,
-    contentColor = Tok.Text,
-    focusedContainerColor = Tok.Accent,
-    focusedContentColor = Tok.Ink,
-)
 
 @Composable
 private fun Hud(
@@ -230,6 +236,9 @@ private fun Hud(
     onQuality: (Quality) -> Unit,
     onFill: () -> Unit,
     onFavorite: () -> Unit,
+    sleepLabel: String,
+    onSleep: () -> Unit,
+    onCaptions: () -> Unit,
 ) {
     Box(
         Modifier
@@ -281,7 +290,11 @@ private fun Hud(
                     }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(Tok.SpM)) {
+            // Scrolls sideways when the buttons don't all fit; focus keeps the chosen one in view.
+            Row(
+                Modifier.offset(x = -Tok.SpS).horizontalScroll(rememberScrollState()).padding(horizontal = Tok.SpS),
+                horizontalArrangement = Arrangement.spacedBy(Tok.SpM),
+            ) {
                 Button(onClick = onFavorite, modifier = Modifier.focusRequester(firstButton), colors = hudButtonColors()) {
                     Text(if (favorite) "In Favourites" else "Add to Favourites")
                 }
@@ -295,7 +308,10 @@ private fun Hud(
                         Text("Audio: ${state.audioTracks[cur].label}")
                     }
                 }
-                Spacer(Modifier.width(Tok.SpS))
+                if (state.hasCaptions) {
+                    Button(onClick = onCaptions, colors = hudButtonColors()) { Text(if (state.captionsOn) "Captions: On" else "Captions: Off") }
+                }
+                Button(onClick = onSleep, colors = hudButtonColors()) { Text(sleepLabel) }
             }
         }
     }

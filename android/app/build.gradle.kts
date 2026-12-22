@@ -87,6 +87,7 @@ dependencies {
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.lifecycle.runtime.compose)
     implementation(libs.tv.material)
+    implementation(libs.material.icons)
 
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.hls)

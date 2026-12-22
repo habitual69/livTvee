@@ -37,6 +37,9 @@ class PlayerHost(context: Context) {
         val error: String? = null,
         val audioTracks: List<AudioTrack> = emptyList(),
         val videoHeight: Int = 0,
+        /** The stream carries captions (CEA-608/708 or a subtitle track). */
+        val hasCaptions: Boolean = false,
+        val captionsOn: Boolean = false,
     )
 
     private val _state = MutableStateFlow(State())
@@ -44,6 +47,8 @@ class PlayerHost(context: Context) {
 
     val player: ExoPlayer = ExoPlayer.Builder(context).build().apply {
         playWhenReady = true
+        // Captions start off, as on the desktop; the HUD button turns them on.
+        trackSelectionParameters = trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
         addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) = publish()
             override fun onIsPlayingChanged(isPlaying: Boolean) = publish()
@@ -73,6 +78,8 @@ class PlayerHost(context: Context) {
         _state.value = _state.value.copy(
             status = status,
             error = if (status == Status.Error) _state.value.error else null,
+            hasCaptions = p.currentTracks.groups.any { it.type == C.TRACK_TYPE_TEXT },
+            captionsOn = C.TRACK_TYPE_TEXT !in p.trackSelectionParameters.disabledTrackTypes,
             audioTracks = audioTracks(),
             videoHeight = p.videoSize.height,
         )
@@ -152,6 +159,13 @@ class PlayerHost(context: Context) {
         val f = g.getTrackFormat(0)
         val lang = f.language?.let { java.util.Locale.forLanguageTag(it).displayLanguage }?.takeIf { it.isNotBlank() && it != "und" }
         AudioTrack(i, f.label ?: lang ?: "Track ${i + 1}", g.isSelected)
+    }
+
+    fun setCaptions(on: Boolean) {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !on)
+            .build()
+        publish()
     }
 
     fun selectAudio(index: Int) {

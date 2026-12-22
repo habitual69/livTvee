@@ -36,9 +36,11 @@ fun ChannelCard(
     subtitle: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
 ) {
     Card(
         onClick = onClick,
+        onLongClick = onLongClick,
         modifier = modifier.width(172.dp),
         shape = CardDefaults.shape(RoundedCornerShape(Tok.RM)),
         colors = CardDefaults.colors(containerColor = Tok.Card, focusedContainerColor = Tok.Popover),

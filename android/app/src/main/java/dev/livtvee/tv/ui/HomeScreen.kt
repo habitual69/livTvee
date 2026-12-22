@@ -108,6 +108,7 @@ fun HomeScreen(vm: AppViewModel) {
                                     channel = ch,
                                     subtitle = now?.title,
                                     onClick = { vm.play(ch) },
+                                    onLongClick = { vm.toggleFavorite(ch) },
                                     modifier = if (rowIndex == 0 && ch == row.channels.first()) {
                                         Modifier.focusRequester(firstCard)
                                     } else {
