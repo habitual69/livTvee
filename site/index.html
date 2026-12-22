@@ -1,341 +1,247 @@
 <!doctype html>
-<html lang="en" data-type="software" data-radius="soft" data-ground="sand" data-buttons="pill" data-motion>
+<html lang="en" data-type="software">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>livTvee: a live TV app for Windows, macOS, Linux and Android TV</title>
-<meta name="description" content="Watch Samsung TV Plus, JioTV, free iptv-org channels and your own M3U playlists in one app for your desktop and Android TV, with a TV guide. Free and open source.">
+<title>livTvee: a free live TV app for Windows, macOS, Linux and Android TV</title>
+<meta name="description" content="Watch Samsung TV Plus, JioTV, free iptv-org channels and your own M3U playlists in one app with one TV guide. Free and open source, for Windows, macOS, Linux and Android TV.">
 <meta property="og:type" content="website">
-<meta property="og:title" content="livTvee: a live TV app for Windows, macOS, Linux and Android TV">
-<meta property="og:description" content="Samsung TV Plus, JioTV, free IPTV and your own playlists in one app for your desktop and Android TV, with a TV guide.">
+<meta property="og:title" content="livTvee: a free live TV app for Windows, macOS, Linux and Android TV">
+<meta property="og:description" content="Samsung TV Plus, JioTV, free IPTV and your own playlists in one app with one TV guide.">
 <meta property="og:image" content="share.jpg">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="favicon.svg" type="image/svg+xml">
-<meta name="theme-color" content="#0f0f0f">
-<!-- <link rel="canonical" href="https://habitual69.github.io/livTvee/"> once the site is published -->
+<meta name="theme-color" content="#0a0a0b">
 <meta name="site-kind" content="software">
 <meta name="page-type" content="software">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wdth,wght@85..100,400..700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/system.css">
-<link rel="stylesheet" href="assets/ui/cards.css">
-<link rel="stylesheet" href="assets/motion/motion.css">
-<link rel="stylesheet" href="assets/backgrounds/backgrounds.css">
-<link rel="stylesheet" href="assets/layout/layout.css">
-<link rel="stylesheet" href="assets/icons/icon.css">
-<style>
-:root {
-  --p-bg: #0f0f0f; --p-surface: #1a1a1a; --p-ink: #ffffff; --p-muted: #8f8f8f;
-  --p-accent: #dafa9c; --p-accent-ink: #0f0f0f; --p-action: #dafa9c; --p-action-ink: #0f0f0f;
-  --p-inv-bg: #ffffff; --p-inv-surface: #ececec; --p-inv-ink: #0f0f0f; --p-inv-muted: #5f5f5f;
-  --p-inv-accent: #0f0f0f; --p-inv-accent-ink: #ffffff; --p-inv-action: #0f0f0f; --p-inv-action-ink: #ffffff;
-  --font-display: "IBM Plex Sans", system-ui, sans-serif;
-  --font-text: "IBM Plex Sans", system-ui, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-  --display-weight: 500;
-  --display-tracking: -0.025em;
-  --display-tracking-xl: -0.035em;
-  --ly-scale: 0.98;
-}
-</style>
-<link rel="stylesheet" href="assets/ui/base.css">
-<link rel="stylesheet" href="assets/ui/toggles/fragment.css">
-<link rel="stylesheet" href="assets/ui/notify/fragment.css">
-<link rel="stylesheet" href="assets/ui/search/fragment.css">
-<script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
-<script src="assets/backgrounds/backgrounds.js"></script>
-<script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
-<link rel="modulepreload" href="assets/moments/moments.js">
-<link rel="modulepreload" href="assets/moments/lib.js">
-<link rel="modulepreload" href="assets/moments/line-carries-colour/moment.js">
-<link rel="stylesheet" href="glass.css">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<!-- type: software (a desktop live TV app; main action: Download livTvee)
-     deal: hero triptych, nav nav-cards, close close-word, footer footer-columns, rhythm dark-band (on this dark page
-     the inverse band is the light downloads section), buttons pill, mark stack, ground sand,
-     palette soot-pale-lime (near-black like a dark living room), type plex
-     effect: gradient-mesh in the one [data-visual] frame (#watch); card grounds painterly-landscape (#sources)
-     moments: line-carries-colour on #download
-     the client asked for a frosted-glass look like Apple's: glass.css (waived in .taste-skill/waivers.json) -->
+<a class="skip" href="#top">Skip to content</a>
 
 <header class="nav">
   <div class="wrap nav__bar">
-    <a class="skip-link" href="#top">Skip to content</a>
-    <a class="nav__logo" href="#top"><span class="mark" data-mark="stack" aria-hidden="true"></span>livTvee</a>
+    <a class="brand" href="#top" aria-label="livTvee home"><img src="logo.svg" alt="" width="30" height="30">livTvee</a>
     <nav class="nav__links" aria-label="Main">
-      <div class="nav__item">
-        <a class="nav__link" href="#watch">Watch <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
-        <div class="nav__menu">
-          <div class="wrap grid">
-            <a class="menu-card span-4" href="#watch">
-              <div class="panel"><img width="1280" height="800" class="frame__img" src="img/discover.webp" srcset="img/discover-640.webp 640w, img/discover.webp 1280w" sizes="(max-width: 639px) 342px, 628px" alt="The Discover page with a live programme and Continue watching" loading="lazy"></div>
-              <span class="t-card">Discover</span>
-              <span class="t-small muted">What is live now and what you watched last</span>
-            </a>
-            <a class="menu-card span-4" href="#sources">
-              <div class="panel"><img width="1280" height="800" class="frame__img" src="img/channels.webp" srcset="img/channels-640.webp 640w, img/channels.webp 1280w" sizes="(max-width: 639px) 342px, 628px" alt="Samsung TV Plus channels as artwork cards with a details panel" loading="lazy"></div>
-              <span class="t-card">Channels</span>
-              <span class="t-small muted">Big artwork, categories and regions</span>
-            </a>
-            <a class="menu-card span-4" href="#sources">
-              <div class="panel"><img width="1280" height="800" class="frame__img" src="img/guide.webp" srcset="img/guide-640.webp 640w, img/guide.webp 1280w" sizes="(max-width: 639px) 342px, 628px" alt="The TV guide timeline across channels" loading="lazy"></div>
-              <span class="t-card">TV guide</span>
-              <span class="t-small muted">One timeline for every source</span>
-            </a>
-          </div>
-        </div>
-      </div>
-      <div class="nav__item"><a class="nav__link" href="#sources">Sources</a></div>
-      <div class="nav__item"><a class="nav__link" href="#setup">Setup</a></div>
-      <div class="nav__item"><a class="nav__link" href="#faq">Questions</a></div>
+      <a href="#features">Features</a>
+      <a href="#screens">Screens</a>
+      <a href="#tv">Android TV</a>
+      <a href="#download">Download</a>
+      <a href="#faq">Questions</a>
     </nav>
     <div class="nav__actions">
-      <a class="nav__link" href="https://github.com/habitual69/livTvee">GitHub</a>
-      <a class="btn btn--primary" href="#download">Download livTvee</a>
+      <a class="icon-btn" href="https://github.com/habitual69/livTvee" aria-label="livTvee on GitHub">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+      </a>
+      <a class="btn btn--light" href="#download">Download livTvee</a>
+      <button class="icon-btn menu-btn" type="button" aria-expanded="false" aria-controls="menu" aria-label="Open the menu">
+        <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2 6h14M2 12h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      </button>
     </div>
-    <button class="nav__toggle" type="button" aria-expanded="false" aria-label="Menu">
-      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-    </button>
   </div>
 </header>
+<div class="menu" id="menu">
+  <a href="#features">Features</a>
+  <a href="#screens">Screens</a>
+  <a href="#tv">Android TV</a>
+  <a href="#faq">Questions</a>
+  <a href="https://github.com/habitual69/livTvee">GitHub</a>
+  <a class="btn btn--light" href="#download">Download livTvee</a>
+</div>
 
 <main id="top">
-  <section class="hero hero--triptych" data-enter aria-labelledby="hero-h">
-    <div class="wrap"><div class="hero-text grid hero__grid">
-      <div class="span-3">
-        <h1 id="hero-h">Live TV app for your desktop</h1>
-        <p class="hero__lead">Samsung TV Plus, JioTV, iptv-org and your own M3U playlists in one TV guide. Free and open source, version 0.2.1, and now on Android TV.</p>
+  <section class="hero" aria-labelledby="hero-h">
+    <div class="wrap hero__grid">
+      <div class="hero__text enter">
+        <a class="hero__badge" href="#tv"><b>New</b>Now on Android TV, with in-app updates</a>
+        <h1 id="hero-h" class="display">Every live channel, <span class="accent">one</span> TV guide.</h1>
+        <p class="lead">livTvee plays Samsung TV Plus, JioTV, thousands of free iptv-org channels and your own M3U playlists, side by side in one guide. Free and open source.</p>
+        <div class="hero__actions">
+          <a class="btn btn--light" href="#download">Download livTvee <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6h9M6.5 2.5 10 6 6.5 9.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+          <a class="btn btn--dark" href="https://github.com/habitual69/livTvee">View the source <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 8.5 8.5 3.5M4 3.5h4.5V8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+        </div>
+        <p class="hero__fact"><span class="dot" aria-hidden="true"></span><span>Version <span data-version>0.2.1</span> for Windows, macOS, Linux and Android TV</span></p>
       </div>
-      <div class="ly-collage span-6 start-4" role="img" aria-label="livTvee playing a live channel, browsing Samsung TV Plus and starting a stream">
-        <div class="ly-collage__set is-on">
-          <div class="ly-piece" style="left: 4%; top: 6%; width: 92%; height: 50%"><img width="1280" height="800" src="img/player.webp" srcset="img/player-640.webp 640w, img/player.webp 1280w" sizes="(max-width: 639px) 342px, 628px" alt="" style="object-position: 50% 30%"></div>
-          <div class="ly-piece pc-card" style="left: 4%; top: 60%; width: 44%">
-            <span class="pc-live">Live</span>
-            <strong>Happu Ki Ultan Paltan</strong>
-            <span>Zee Comedy Nation · 9 min left</span>
-            <div class="pc-bar"><i style="width: 64%"></i></div>
-          </div>
-          <div class="ly-piece pc-keys" style="left: 52%; top: 60%; width: 44%; height: 36%">
-            <b>Shortcuts</b>
-            <div><kbd>&uarr;</kbd><kbd>&darr;</kbd><span>Change channel</span></div>
-            <div><kbd>Ctrl K</kbd><span>Search</span></div>
-            <div><kbd>F</kbd><span>Fullscreen</span></div>
-            <div><kbd>?</kbd><span>Every shortcut</span></div>
-          </div>
-        </div>
-        <div class="ly-collage__set" aria-hidden="true">
-          <div class="ly-piece" style="left: 4%; top: 6%; width: 92%; height: 50%"><img width="1280" height="800" src="img/channels.webp" srcset="img/channels-640.webp 640w, img/channels.webp 1280w" sizes="(max-width: 639px) 342px, 628px" alt="" style="object-position: 50% 40%"></div>
-          <div class="ly-piece pc-card" style="left: 4%; top: 60%; width: 44%">
-            <span class="pc-tag">Samsung TV+</span>
-            <strong>YTN</strong>
-            <span>News · Korea · On now until 2:20 am</span>
-            <div class="pc-bar"><i style="width: 30%"></i></div>
-          </div>
-          <div class="ly-piece pc-keys" style="left: 52%; top: 60%; width: 44%; height: 36%">
-            <b>Quality</b>
-            <div class="pc-seg"><span>Low</span><span>Medium</span><span class="on">High</span><span>Auto</span></div>
-            <b>Sleep timer</b>
-            <div class="pc-seg"><span>15</span><span class="on">30</span><span>60</span><span>90 min</span></div>
-          </div>
-        </div>
-        <div class="ly-collage__set" aria-hidden="true">
-          <div class="ly-piece" style="left: 4%; top: 6%; width: 92%; height: 50%"><img width="1280" height="800" src="img/loader.webp" srcset="img/loader-640.webp 640w, img/loader.webp 1280w" sizes="(max-width: 639px) 342px, 628px" alt="" style="object-position: 50% 45%"></div>
-          <div class="ly-piece pc-card" style="left: 4%; top: 60%; width: 44%">
-            <span class="pc-tag">Reminder</span>
-            <strong>Bigg Boss</strong>
-            <span>Colors HD · Starts at 2:16 am</span>
-          </div>
-          <div class="ly-piece pc-keys" style="left: 52%; top: 60%; width: 44%; height: 36%">
-            <b>Sources</b>
-            <div><span class="pc-dot"></span><span>Samsung TV Plus</span></div>
-            <div><span class="pc-dot"></span><span>JioTV</span></div>
-            <div><span class="pc-dot"></span><span>Free IPTV</span></div>
-            <div><span class="pc-dot pc-dot--off"></span><span>My M3U playlist</span></div>
-          </div>
-        </div>
-      </div>
-      <div class="span-3 start-10 hero__cta"><a class="btn btn--primary" href="#download">Download livTvee<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a></div>
-    </div></div>
-  </section>
-
-  <section class="section" id="watch" aria-labelledby="watch-h">
-    <div class="wrap">
-      <div class="grid grid--top">
-        <h2 id="watch-h" class="span-5">Every channel and its guide in one window</h2>
-        <div class="span-6 start-7 stack-4">
-          <p class="muted-lead">Discover opens on what is live now and what you watched last. Pick a channel and the guide, quality and favourites stay beside the picture.</p>
-          <a class="link" href="#sources">See the four sources</a>
-        </div>
-      </div>
-      <div class="frame fill watch-frame" data-visual data-fx="gradient-mesh" data-fx-seed="4417" data-fx-palette='{"bg":"#1d2a3a","surface":"#2a3d52","ink":"#f5f5f7","muted":"#9fb0c2","accent":"#c4544d"}' data-fx-params='{"calm":0.25,"calmX":0.5,"calmY":0.9,"tint":0.7,"relief":0.35}'>
-        <div class="stage stage--fade-b">
-          <div class="at-corner watch-win" style="--ax: 56px; --ay: 48px">
-            <img src="img/discover.webp" alt="The livTvee Discover page: History TV18 HD live, Continue watching and JioTV channels" width="1280" height="800" loading="lazy" data-source="client" data-subject="livTvee Discover page">
-          </div>
-        </div>
+      <div class="window">
+        <div class="window__bar" aria-hidden="true"><i></i><i></i><i></i><span>livTvee</span></div>
+        <img src="img/player.webp" srcset="img/player-640.webp 640w, img/player.webp 1280w" sizes="(max-width: 900px) 100vw, 640px" width="1280" height="800" alt="livTvee playing a live channel, with the channel, programme and player controls over the picture" fetchpriority="high">
       </div>
     </div>
   </section>
 
-  <section class="section" id="tv" aria-labelledby="tv-h">
+  <div class="strip" aria-label="What livTvee works with">
+    <ul class="wrap strip__row">
+      <li class="chip">Samsung TV Plus</li>
+      <li class="chip">JioTV</li>
+      <li class="chip">iptv-org</li>
+      <li class="chip">M3U playlists</li>
+      <li class="chip">XMLTV guides</li>
+      <li class="chip"><img src="icons/windows.svg" alt="" width="16" height="16">Windows</li>
+      <li class="chip"><img class="invert" src="icons/apple.svg" alt="" width="13" height="16">macOS</li>
+      <li class="chip"><img src="icons/linux-tux.svg" alt="" width="14" height="16">Linux</li>
+      <li class="chip"><img src="icons/android.svg" alt="" width="16" height="16">Android TV</li>
+    </ul>
+  </div>
+
+  <section class="statement" aria-labelledby="statement-h">
     <div class="wrap">
-      <div class="grid grid--top">
-        <h2 id="tv-h" class="span-5">Live TV on Android TV, with the remote</h2>
-        <div class="span-6 start-7 stack-4">
-          <p class="muted-lead">The Android TV app has the same sources and guide, in the style of the Apple TV app. Press Left for the sidebar and type a number to change channel.</p>
-          <a class="link" href="#download">Get the Android TV app</a>
-        </div>
-      </div>
-      <div class="grid">
-        <article class="card card--row span-6 m-nolift">
-          <h3>Numbers every channel</h3>
-          <p>Each source gets a row of 16:9 cards, with the channel number set large beside what is on now.</p>
-          <div class="panel panel--flush tv-panel"><img width="1280" height="720" class="frame__img" src="img/tv-rows.webp" srcset="img/tv-rows-640.webp 640w, img/tv-rows.webp 1280w" sizes="(max-width: 639px) 342px, 628px" alt="Up Next with progress bars and a JioTV row of numbered channel cards" loading="lazy" data-source="client" data-subject="livTvee Android TV channel rows"></div>
-        </article>
-        <article class="card card--row span-6 m-nolift">
-          <h3>Plays up to 1080p</h3>
-          <p>Press OK for now and next, picture quality, the audio language and a sleep timer.</p>
-          <div class="panel panel--flush tv-panel"><img width="1280" height="720" class="frame__img" src="img/tv-player.webp" srcset="img/tv-player-640.webp 640w, img/tv-player.webp 1280w" sizes="(max-width: 639px) 342px, 628px" alt="The Android TV player overlay with the channel, the programme's progress and the player buttons" loading="lazy" data-source="client" data-subject="livTvee Android TV player"></div>
-        </article>
-      </div>
+      <h2 id="statement-h" class="display">Three services. <span>Zero tabs.</span></h2>
+      <p>Live TV online usually means a browser tab per service and a player full of hand-found playlists. livTvee puts every channel in one library and plays it like a TV.</p>
     </div>
   </section>
 
-  <section class="section g2" id="sources" aria-labelledby="sources-h">
+  <section id="features" aria-labelledby="features-h">
     <div class="wrap">
-      <div class="group">
-        <div class="section-head">
-          <h2 id="sources-h">Three services in one library. <span class="muted">Your own playlists join them.</span></h2>
-        </div>
-        <div class="grid">
-          <article class="card card--row span-6 m-nolift">
-            <h3>Switches sources on and off</h3>
-            <p>Samsung TV Plus by region, JioTV with your own account, iptv-org by country, and any M3U with an XMLTV guide.</p>
-            <div class="panel panel--flush" data-fx="painterly-landscape" data-fx-seed="11" data-fx-palette='{"bg":"#a3b0b6","accent":"#c49a6c"}' data-fx-params='{"blur":1,"brush":0.35,"slope":0,"hillY":0.3,"horizon":0.62,"calm":0.2,"calmX":0.6,"calmY":0.8,"drift":0}' style="--calm-k:0%">
-              <div class="stage stage--fade-b"><div class="at-right to-edge" style="--ax: 32px; --ay: 48px" data-ui-loop>
-                <div class="ui ui-panel ui-toggles" data-ui="toggles">
-                  <div class="ui-head">
-                    <svg class="ui-icon ui-toggles__ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11v7h-11z"/><path d="M6 13.5h4"/></svg>
-                    <div class="ui-title">Sources</div>
-                    <span class="ui-spacer"></span>
-                    <div class="ui-meta" data-tg-count>3 of 4 on</div>
-                  </div>
-                  <ul class="ui-toggles__list">
-                    <li class="ui-tg"><span class="ui-tg__text"><span class="ui-tg__label">Samsung TV Plus</span><span class="ui-tg__sub">Free channels, many regions</span></span><button class="ui-switch is-on" type="button" role="switch" aria-checked="true" aria-label="Samsung TV Plus"><i></i></button></li>
-                    <li class="ui-tg"><span class="ui-tg__text"><span class="ui-tg__label">JioTV</span><span class="ui-tg__sub">Sign in with an SMS code</span></span><button class="ui-switch is-on" type="button" role="switch" aria-checked="true" aria-label="JioTV"><i></i></button></li>
-                    <li class="ui-tg"><span class="ui-tg__text"><span class="ui-tg__label">Free IPTV</span><span class="ui-tg__sub">iptv-org, filtered by country</span></span><button class="ui-switch is-on" type="button" role="switch" aria-checked="true" aria-label="Free IPTV"><i></i></button></li>
-                    <li class="ui-tg"><span class="ui-tg__text"><span class="ui-tg__label">My M3U playlist</span><span class="ui-tg__sub">A URL or a file, with XMLTV</span></span><button class="ui-switch" type="button" role="switch" aria-checked="false" aria-label="My M3U playlist"><i></i></button></li>
-                  </ul>
-                </div>
-              </div></div>
-            </div>
-          </article>
-          <article class="card card--row span-6 m-nolift">
-            <h3>Reminds you when a show starts</h3>
-            <p>Set a reminder from the guide and livTvee tells you when the programme begins, on any source.</p>
-            <div class="panel panel--flush" data-fx="painterly-landscape" data-fx-seed="23" data-fx-palette='{"bg":"#c6d3df","surface":"#d6e0e9","ink":"#25303a","accent":"#3f6a92"}' data-fx-params='{"blur":1,"brush":0.35,"slope":0,"hillY":0.35,"horizon":0.6,"calm":0.2,"calmX":0.5,"calmY":0.9,"drift":0}' style="--calm-k:0%">
-              <div class="stage stage--fade-b"><div class="at-rise fit" style="--fit-max: 380px; --ax: 32px; --ay: calc(100% - 180px); --ay-sm: calc(100% - 180px)">
-                <div class="ui ui-notify" data-ui="notify">
-                  <ul class="ui-notify__list" data-notify-list>
-                    <li class="ui-note"><span class="ui-agent ui-note__av" aria-hidden="true"></span><span class="ui-note__text"><span class="ui-note__title">Bigg Boss starts now<time>now</time></span><span class="ui-note__body">Colors HD, 2:16 am</span></span><span class="ui-btn ui-btn--sm ui-note__btn">Watch</span></li>
-                    <li class="ui-note"><span class="ui-note__ico"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></svg></span><span class="ui-note__text"><span class="ui-note__title">Pawn Stars in 5 minutes<time>5m</time></span><span class="ui-note__body">History TV18 HD</span></span></li>
-                    <li class="ui-note"><span class="ui-note__ico"><svg class="ui-icon" viewBox="0 0 16 16"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg></span><span class="ui-note__text"><span class="ui-note__title">Reminder set<time>12m</time></span><span class="ui-note__body">Exec. Decisions, CNBC TV18 Prime</span></span></li>
-                  </ul>
-                </div>
-              </div></div>
-            </div>
-          </article>
-        </div>
+      <div class="section-head">
+        <h2 id="features-h" class="display">Everything a living room needs.</h2>
+        <p class="lead">The sources, the guide and the remote-style controls, in one fast app.</p>
       </div>
-      <div class="grid">
-        <article class="card card--row span-6 m-nolift">
-          <h3>Finds any channel with Ctrl+K</h3>
-          <p>Search every source at once, or type a channel number to tune straight to it.</p>
-          <div class="panel panel--flush" data-fx="painterly-landscape" data-fx-seed="37" data-fx-palette='{"bg":"#cdd6c6","surface":"#dce3d6","ink":"#262d24","accent":"#6c8e63"}' data-fx-params='{"blur":1,"brush":0.35,"slope":0,"hillY":0.3,"horizon":0.64,"calm":0.2,"calmX":0.5,"calmY":0.9,"drift":0}' style="--calm-k:0%">
-            <div class="stage stage--fade-b"><div class="at-rise fit to-edge" style="--fit-max: 400px; --ax: max(24px, 50% - 200px); --ay: 56px; --ay-sm: 56px">
-              <div class="ui ui-panel ui-search" data-ui="search">
-                <div class="ui-search__field">
-                  <svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
-                  <span class="ui-search__q"><span data-search-q>news</span><i class="ui-search__caret"></i></span>
-                  <kbd class="ui-search__kbd">Ctrl K</kbd>
-                </div>
-                <div class="ui-search__group">Channels</div>
-                <ul class="ui-search__list" data-search-list>
-                  <li class="ui-search__row is-sel"><span class="ui-search__ico"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M2.5 4.5h11v7h-11z"/></svg></span><span class="ui-search__t">NDTV, <b>News</b> in English</span><span class="ui-search__m">JioTV</span></li>
-                  <li class="ui-search__row"><span class="ui-search__ico"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M2.5 4.5h11v7h-11z"/></svg></span><span class="ui-search__t">YTN, 24-hour <b>news</b></span><span class="ui-search__m">Samsung TV+</span></li>
-                  <li class="ui-search__row"><span class="ui-search__ico"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M2.5 4.5h11v7h-11z"/></svg></span><span class="ui-search__t">CNBC TV18 Prime, business <b>news</b></span><span class="ui-search__m">JioTV</span></li>
-                </ul>
-                <div class="ui-search__foot"><span><kbd>&uarr;</kbd><kbd>&darr;</kbd> to move</span><span><kbd>Enter</kbd> to watch</span></div>
-              </div>
-            </div></div>
-          </div>
+      <ul class="cards">
+        <li class="card">
+          <div class="card__top"><span class="card__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="12" rx="2.5"/><path d="M8 21h8M12 17v4"/></svg></span><span class="tag">Free</span></div>
+          <h3>Samsung TV Plus</h3>
+          <p>Free ad-supported channels from many regions, with their guide.</p>
+        </li>
+        <li class="card">
+          <div class="card__top"><span class="card__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></span><span class="tag">Your account</span></div>
+          <h3>JioTV</h3>
+          <p>Sign in with an SMS code. Over 1,000 channels, with catch-up on the desktop.</p>
+        </li>
+        <li class="card">
+          <div class="card__top"><span class="card__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3Z"/></svg></span><span class="tag">Free</span></div>
+          <h3>Free IPTV</h3>
+          <p>The public iptv-org catalogue, filtered by country, with guides found for you.</p>
+        </li>
+        <li class="card">
+          <div class="card__top"><span class="card__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h11M4 12h11M4 18h7M17 15v6M14 18h6"/></svg></span><span class="tag">M3U</span></div>
+          <h3>Your playlists</h3>
+          <p>Add any M3U by address or file, with an XMLTV guide if it has one.</p>
+        </li>
+        <li class="card">
+          <div class="card__top"><span class="card__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16" rx="2.5"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4M7 14h4M13 14h4M7 17.5h6"/></svg></span><span class="tag">Guide</span></div>
+          <h3>TV guide and reminders</h3>
+          <p>One timeline for every source, and a nudge when your show starts.</p>
+        </li>
+        <li class="card">
+          <div class="card__top"><span class="card__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5.5 5.5"/></svg></span><span class="tag">Ctrl K</span></div>
+          <h3>Search and channel numbers</h3>
+          <p>Find any channel across sources, or type its number like on a remote.</p>
+        </li>
+        <li class="card">
+          <div class="card__top"><span class="card__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></span><span class="tag">Player</span></div>
+          <h3>Quality, audio and sleep</h3>
+          <p>Up to 1080p, audio-language choice and a sleep timer that ends with the show.</p>
+        </li>
+        <li class="card">
+          <div class="card__top"><span class="card__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 7.5 2.7c0 5.6-7.5 10.2-7.5 10.2Z"/></svg></span><span class="tag">Library</span></div>
+          <h3>Favourites and recents</h3>
+          <p>Pick up where you left off. Everything stays on your device.</p>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="screens" aria-labelledby="screens-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="screens-h" class="display">Built to look like the living room.</h2>
+        <p class="lead">Big artwork, a calm dark interface and a player that gets out of the way.</p>
+      </div>
+      <div class="screens">
+        <article class="shot shot--wide">
+          <div class="shot__img"><img src="img/discover.webp" srcset="img/discover-640.webp 640w, img/discover.webp 1280w" sizes="(max-width: 1180px) 100vw, 1180px" width="1280" height="800" alt="Discover with a featured live programme, Continue watching and a row of JioTV channels" loading="lazy"></div>
+          <div class="shot__body"><h3>Discover</h3><p>What is live now, and what you watched last</p></div>
         </article>
-        <article class="card card--row span-6 m-nolift">
-          <h3>Shows one guide for every source</h3>
-          <p>A single timeline for all your channels, with what is on now, what comes next and a line at the current time.</p>
-          <div class="panel panel--flush guide-panel"><img width="1280" height="800" class="frame__img" src="img/guide.webp" srcset="img/guide-640.webp 640w, img/guide.webp 1280w" sizes="(max-width: 639px) 342px, 628px" alt="The livTvee TV guide with a now marker across Colors HD, History TV18 HD and Sony SAB" loading="lazy" data-source="client" data-subject="livTvee TV guide"></div>
+        <article class="shot shot--half">
+          <div class="shot__img"><img src="img/guide.webp" srcset="img/guide-640.webp 640w, img/guide.webp 1280w" sizes="(max-width: 640px) 100vw, 584px" width="1280" height="800" alt="The TV guide timeline with a now marker across several channels" loading="lazy"></div>
+          <div class="shot__body"><h3>TV guide</h3><p>Every source on one timeline</p></div>
+        </article>
+        <article class="shot shot--half">
+          <div class="shot__img"><img src="img/channels.webp" srcset="img/channels-640.webp 640w, img/channels.webp 1280w" sizes="(max-width: 640px) 100vw, 584px" width="1280" height="800" alt="Samsung TV Plus channels as large artwork cards with a details panel" loading="lazy"></div>
+          <div class="shot__body"><h3>Channels</h3><p>Categories, regions and languages</p></div>
         </article>
       </div>
     </div>
   </section>
 
-  <section class="section ground-inverse" id="download" aria-labelledby="download-h" data-moment="line-carries-colour" data-moment-opts='{"from": "base"}'>
+  <section id="tv" aria-labelledby="tv-h">
+    <div class="wrap tv__grid">
+      <div class="tv__text">
+        <span class="mono">Android TV · Google TV</span>
+        <h2 id="tv-h" class="display">Made for the remote, too.</h2>
+        <p class="lead">The Android TV app has the same sources and guide, laid out like the Apple TV app and driven by the D-pad.</p>
+        <ul class="ticks">
+          <li>Numbered channel rows and a floating sidebar</li>
+          <li>JioTV, including protected channels, at up to 1080p</li>
+          <li>Tells you when an update is out, and installs it</li>
+          <li>One APK for every Android TV with Android 7.0 or later</li>
+        </ul>
+        <a class="btn btn--light" href="#download">Get the Android TV app <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6h9M6.5 2.5 10 6 6.5 9.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+      </div>
+      <div class="tv__shots">
+        <div class="shot"><div class="shot__img"><img src="img/tv-rows.webp" srcset="img/tv-rows-640.webp 640w, img/tv-rows.webp 1280w" sizes="(max-width: 900px) 100vw, 640px" width="1280" height="720" alt="Android TV: Up Next with progress bars and a JioTV row of numbered channel cards" loading="lazy"></div></div>
+        <div class="shot"><div class="shot__img"><img src="img/tv-player.webp" srcset="img/tv-player-640.webp 640w, img/tv-player.webp 1280w" sizes="(max-width: 900px) 100vw, 500px" width="1280" height="720" alt="Android TV player overlay with the channel, the programme's progress and the player buttons" loading="lazy"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="download" aria-labelledby="download-h">
     <div class="wrap">
-      <div class="grid grid--top fill dl-split">
-        <div class="span-5 dl-head">
-          <h2 id="download-h">Download livTvee <span data-version>0.2.1</span></h2>
-          <p class="muted-lead">Extract the archive and open the app. FFmpeg is required for non-protected playback and is not included. On a TV, install the APK; it needs nothing else.</p>
-          <p class="dl-more">
-            <a class="link" href="https://github.com/habitual69/livTvee/releases/latest" data-release-link>See checksums and every release</a>
-            <a class="link" href="https://github.com/habitual69/livTvee/blob/main/CHANGELOG.md">Read the changelog</a>
-          </p>
+      <div class="band band__grid">
+        <div class="band__text">
+          <span class="mono">Free · MIT or Apache-2.0</span>
+          <h2 id="download-h" class="display">Download livTvee <span data-version>0.2.1</span></h2>
+          <p class="lead">On a computer, extract the archive and open the app; FFmpeg is needed for non-protected channels. On a TV, install the APK.</p>
+          <a class="link" data-release-link href="https://github.com/habitual69/livTvee/releases/latest">Checksums and every release <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6h9M6.5 2.5 10 6 6.5 9.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+          <a class="link" href="https://github.com/habitual69/livTvee/blob/main/CHANGELOG.md">What's new <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6h9M6.5 2.5 10 6 6.5 9.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
         </div>
-        <ul class="dl-list span-7 start-6" aria-label="Downloads">
+        <ul class="dl-list">
           <li>
             <a class="dl-row" data-os="windows" data-asset="windows-x64.zip" href="https://github.com/habitual69/livTvee/releases/download/v0.2.1/livtvee-v0.2.1-windows-x64.zip">
-              <span class="ic-tile dl-ic"><img class="ic ic-32" src="assets/icons/windows.svg" alt="" width="32" height="32" loading="lazy"></span>
+              <span class="dl-ic"><img src="icons/windows.svg" alt="" width="22" height="22"></span>
               <span class="dl-name"><b>Windows</b><span>x64, Windows 10 and 11</span></span>
               <span class="dl-meta"><span data-size>6.6 MB</span> zip</span>
-              <span class="dl-get"><span class="dl-get__t">Download</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5v8M2.5 6 6 9.5 9.5 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+              <span class="dl-get"><span class="dl-get__t">Download</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5v8M2.5 6 6 9.5 9.5 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
               <span class="dl-badge" hidden>For this computer</span>
             </a>
           </li>
           <li>
             <a class="dl-row" data-os="windows-arm" data-asset="windows-arm64.zip" href="https://github.com/habitual69/livTvee/releases/download/v0.2.1/livtvee-v0.2.1-windows-arm64.zip">
-              <span class="ic-tile dl-ic"><img class="ic ic-32" src="assets/icons/windows.svg" alt="" width="32" height="32" loading="lazy"></span>
+              <span class="dl-ic"><img src="icons/windows.svg" alt="" width="22" height="22"></span>
               <span class="dl-name"><b>Windows on Arm</b><span>ARM64, Surface and Snapdragon PCs</span></span>
               <span class="dl-meta"><span data-size>6.3 MB</span> zip</span>
-              <span class="dl-get"><span class="dl-get__t">Download</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5v8M2.5 6 6 9.5 9.5 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+              <span class="dl-get"><span class="dl-get__t">Download</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5v8M2.5 6 6 9.5 9.5 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
               <span class="dl-badge" hidden>For this computer</span>
             </a>
           </li>
           <li>
             <a class="dl-row" data-os="mac" data-asset="macos-universal.zip" href="https://github.com/habitual69/livTvee/releases/download/v0.2.1/livtvee-v0.2.1-macos-universal.zip">
-              <span class="ic-tile dl-ic"><img class="ic ic-32" src="assets/icons/apple.svg" alt="" width="26" height="32" loading="lazy"></span>
+              <span class="dl-ic"><img class="invert" src="icons/apple.svg" alt="" width="18" height="22"></span>
               <span class="dl-name"><b>macOS</b><span>Apple silicon and Intel, macOS 11 or later</span></span>
               <span class="dl-meta"><span data-size>12.4 MB</span> zip</span>
-              <span class="dl-get"><span class="dl-get__t">Download</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5v8M2.5 6 6 9.5 9.5 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+              <span class="dl-get"><span class="dl-get__t">Download</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5v8M2.5 6 6 9.5 9.5 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
               <span class="dl-badge" hidden>For this computer</span>
             </a>
           </li>
           <li>
             <a class="dl-row" data-os="linux" data-asset="linux-x64.tar.gz" href="https://github.com/habitual69/livTvee/releases/download/v0.2.1/livtvee-v0.2.1-linux-x64.tar.gz">
-              <span class="ic-tile dl-ic"><img class="ic ic-32" src="assets/icons/linux-tux.svg" alt="" width="27" height="32" loading="lazy"></span>
+              <span class="dl-ic"><img src="icons/linux-tux.svg" alt="" width="19" height="22"></span>
               <span class="dl-name"><b>Linux</b><span>x64, Ubuntu 22.04 or later</span></span>
               <span class="dl-meta"><span data-size>8.4 MB</span> tar.gz</span>
-              <span class="dl-get"><span class="dl-get__t">Download</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5v8M2.5 6 6 9.5 9.5 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+              <span class="dl-get"><span class="dl-get__t">Download</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5v8M2.5 6 6 9.5 9.5 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
               <span class="dl-badge" hidden>For this computer</span>
             </a>
           </li>
           <li>
             <a class="dl-row" data-os="android" data-asset="android-tv.apk" href="https://github.com/habitual69/livTvee/releases/download/v0.2.1/livtvee-v0.2.1-android-tv.apk">
-              <span class="ic-tile dl-ic"><img class="ic ic-32" src="assets/icons/android.svg" alt="" width="32" height="32" loading="lazy"></span>
+              <span class="dl-ic"><img src="icons/android.svg" alt="" width="22" height="22"></span>
               <span class="dl-name"><b>Android TV</b><span>Google TV and Android TV 7.0 or later</span></span>
               <span class="dl-meta"><span data-size>3.5 MB</span> apk</span>
-              <span class="dl-get"><span class="dl-get__t">Download</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5v8M2.5 6 6 9.5 9.5 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-              <span class="dl-badge" hidden>For this computer</span>
+              <span class="dl-get"><span class="dl-get__t">Download</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5v8M2.5 6 6 9.5 9.5 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+              <span class="dl-badge" hidden>For this device</span>
             </a>
           </li>
         </ul>
@@ -343,99 +249,107 @@
     </div>
   </section>
 
-  <section class="section" id="setup" aria-labelledby="setup-h" style="--hm: 2">
+  <section id="setup" aria-labelledby="setup-h">
     <div class="wrap">
       <div class="section-head">
-        <h2 id="setup-h">Set up livTvee in 3 steps</h2>
+        <h2 id="setup-h" class="display">Watching in three steps.</h2>
+        <p class="lead">No installer and no account. On Android TV, the install is the only step.</p>
       </div>
-      <div class="grid fill steps-grid">
-        <article class="card card--row span-4 m-nolift">
-          <span class="step-num">1</span>
+      <ol class="steps">
+        <li class="step">
+          <span class="mono">Step 01</span>
           <h3>Extract the download</h3>
           <p>Keep the folder anywhere. On a Mac, move livTvee.app to Applications.</p>
-          <div class="step-panel" role="img" aria-label="The unzipped livTvee folder">
-            <div class="pc-files">
-              <div><span class="pc-file pc-file--app"></span>livtvee.exe</div>
-              <div><span class="pc-file"></span>README.md</div>
-              <div><span class="pc-file"></span>LICENSE-MIT</div>
-            </div>
-          </div>
-        </article>
-        <article class="card card--row span-4 m-nolift">
-          <span class="step-num">2</span>
-          <h3>Install ffmpeg</h3>
-          <p>Install FFmpeg for your system. On Windows, you can also put ffmpeg.exe next to livtvee.exe.</p>
-          <div class="step-panel" role="img" aria-label="Commands that install ffmpeg on Windows, macOS and Linux">
-            <div class="pc-term">
-              <p><span># Windows</span>winget install Gyan.FFmpeg</p>
-              <p><span># macOS</span>brew install ffmpeg</p>
-              <p><span># Ubuntu</span>sudo apt install ffmpeg</p>
-            </div>
-          </div>
-        </article>
-        <article class="card card--row span-4 m-nolift">
-          <span class="step-num">3</span>
-          <h3>Open livTvee</h3>
-          <p>Pick a source in the sidebar and a channel starts in a second or two.</p>
-          <div class="step-panel step-panel--img"><img width="1280" height="800" class="frame__img" src="img/loader.webp" srcset="img/loader-640.webp 640w, img/loader.webp 1280w" sizes="(max-width: 639px) 342px, 628px" alt="livTvee starting Zee Comedy Nation, its artwork above a spinner" loading="lazy" data-source="client" data-subject="livTvee player starting a channel" style="object-position: 60% 50%"></div>
-        </article>
+        </li>
+        <li class="step">
+          <span class="mono">Step 02</span>
+          <h3>Install FFmpeg</h3>
+          <p>One command for your system. On Windows, ffmpeg.exe next to livtvee.exe also works.</p>
+          <div class="term" role="img" aria-label="Commands that install FFmpeg on Windows, macOS and Ubuntu"><span># Windows</span><br>winget install Gyan.FFmpeg<br><span># macOS</span><br>brew install ffmpeg<br><span># Ubuntu</span><br>sudo apt install ffmpeg</div>
+        </li>
+        <li class="step">
+          <span class="mono">Step 03</span>
+          <h3>Pick a channel</h3>
+          <p>Choose a source in the sidebar. Most channels start in a second or two.</p>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <section id="faq" aria-labelledby="faq-h">
+    <div class="wrap faq__grid">
+      <div class="faq__text">
+        <h2 id="faq-h" class="display">Questions, answered.</h2>
+        <p class="lead">A channel that won't play, or something else?</p>
+        <a class="btn btn--dark" href="https://github.com/habitual69/livTvee/issues">Open an issue on GitHub</a>
+      </div>
+      <div class="faq__list">
+        <details open>
+          <summary>Is livTvee free?</summary>
+          <p>Yes. It is open source under MIT or Apache-2.0, with no accounts, ads or tracking of its own.</p>
+        </details>
+        <details>
+          <summary>Where do the channels come from?</summary>
+          <p>livTvee hosts no streams. It plays what Samsung TV Plus, JioTV and iptv-org publish, with your own account where a service needs one.</p>
+        </details>
+        <details>
+          <summary>Why does Windows show a SmartScreen warning?</summary>
+          <p>The app is not code-signed yet. Choose More info, then Run anyway.</p>
+        </details>
+        <details>
+          <summary>macOS says it can't check the app. What now?</summary>
+          <p>The Mac app is ad-hoc signed, not notarised. Check the download against its published checksum, then see <a href="https://support.apple.com/en-us/102445">Apple's guidance on opening apps safely</a>.</p>
+        </details>
+        <details>
+          <summary>Do JioTV's protected channels play everywhere?</summary>
+          <p>On Windows and Android TV, yes. On macOS and Linux, non-protected channels play with FFmpeg, but protected (DRM) channels don't.</p>
+        </details>
+        <details>
+          <summary>How do I install the Android TV app?</summary>
+          <p>Install the free Downloader app on the TV and open the APK's link, or use adb install from a computer. Later versions install from inside livTvee.</p>
+        </details>
+        <details>
+          <summary>What happens to my data?</summary>
+          <p>Favourites, history and sign-ins stay on your device. JioTV sign-ins are stored encrypted.</p>
+        </details>
       </div>
     </div>
   </section>
 
-  <section class="section" id="faq" aria-labelledby="faq-h">
+  <section aria-labelledby="cta-h">
     <div class="wrap">
-      <div class="grid grid--top">
-        <div class="span-5 stack-4">
-          <h2 id="faq-h">Questions</h2>
-          <p class="muted-lead">Something else, or a channel that will not play?</p>
-          <a class="faq-gh" href="https://github.com/habitual69/livTvee/issues"><span class="ic-tile"><img class="ic ic-32 ic-ink" src="assets/icons/github.svg" alt="" width="32" height="31" loading="lazy"></span><span class="link">Open an issue on GitHub</span></a>
-        </div>
-        <div class="faq span-6 start-7">
-          <div class="faq__item"><h3>Price and licence</h3><p>Yes. It is open source under MIT or Apache-2.0, with no accounts, ads or tracking of its own.</p></div>
-          <div class="faq__item"><h3>Windows SmartScreen warning</h3><p>Windows says it protected your PC because the app is not code-signed yet. Choose More info, then Run anyway.</p></div>
-          <div class="faq__item"><h3>macOS security warning</h3><p>The Mac app is ad-hoc signed, not notarised. Verify that you downloaded the official release and check its published checksum. See <a href="https://support.apple.com/en-us/102445">Apple's guidance on opening apps safely</a> if macOS displays a warning.</p></div>
-          <div class="faq__item"><h3>JioTV on Mac and Linux</h3><p>Protected (DRM) channels need Widevine in WebView2 and are supported only on Windows. Non-protected channels can play on all three desktop platforms with FFmpeg, subject to source availability.</p></div>
-          <div class="faq__item"><h3>Stream sources</h3><p>livTvee hosts no streams. It plays what each service publishes, with your own account where one is needed.</p></div>
-          <div class="faq__item"><h3>Settings and privacy</h3><p>Favourites, history and sign-ins stay on your computer and never leave it.</p></div>
+      <div class="cta">
+        <h2 id="cta-h" class="display">Your channels, <span class="accent">live</span> in a minute.</h2>
+        <p class="lead">Free for Windows, macOS, Linux and Android TV.</p>
+        <div class="actions">
+          <a class="btn btn--light" href="#download">Download livTvee <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6h9M6.5 2.5 10 6 6.5 9.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+          <a class="btn btn--dark" href="https://github.com/habitual69/livTvee/releases">Browse releases <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 8.5 8.5 3.5M4 3.5h4.5V8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
         </div>
       </div>
     </div>
   </section>
 </main>
 
-<footer class="footer closing" id="contact" aria-labelledby="close-h">
+<footer class="footer">
   <div class="wrap">
-    <div class="closing__cta close--word">
-      <div class="section-head--split">
-        <div><h2 id="close-h">Download livTvee for your desktop and TV</h2><p class="t-lead">Version 0.2.1 for Windows, macOS, Linux and Android TV.</p></div>
-        <a class="btn btn--primary" href="#download">Download livTvee<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+    <div class="footer__card">
+      <div class="footer__about">
+        <a class="brand" href="#top"><img src="logo.svg" alt="" width="30" height="30">livTvee</a>
+        <p>Live TV on your computer and your TV. Free and open source.</p>
       </div>
-      <p class="close__word" aria-hidden="true">livTvee</p>
+      <div><h3>Product</h3><ul><li><a href="#features">Features</a></li><li><a href="#screens">Screens</a></li><li><a href="#tv">Android TV</a></li></ul></div>
+      <div><h3>Download</h3><ul><li><a href="#download">All systems</a></li><li><a href="#setup">Setup</a></li><li><a href="https://github.com/habitual69/livTvee/releases">Releases</a></li></ul></div>
+      <div><h3>Project</h3><ul><li><a href="https://github.com/habitual69/livTvee">Source code</a></li><li><a href="https://github.com/habitual69/livTvee/issues">Issues</a></li><li><a href="#faq">Questions</a></li></ul></div>
     </div>
-    <div class="closing__links">
-      <div class="grid">
-        <div class="span-4 stack-4">
-          <a class="nav__logo" href="#top"><span class="mark" data-mark="stack" aria-hidden="true"></span>livTvee</a>
-          <p class="footer__lede">Live TV on your desktop and your TV.</p>
-        </div>
-        <div class="span-2 footer__col"><h3>Watch</h3><ul><li><a href="#watch">Discover</a></li><li><a href="#sources">Sources</a></li></ul></div>
-        <div class="span-2 footer__col"><h3>Download</h3><ul><li><a href="#download">All systems</a></li><li><a href="#setup">Setup</a></li></ul></div>
-        <div class="span-2 footer__col"><h3>Help</h3><ul><li><a href="#faq">Questions</a></li><li><a href="https://github.com/habitual69/livTvee/issues">Issues</a></li></ul></div>
-        <div class="span-2 footer__col"><h3>Project</h3><ul><li><a href="https://github.com/habitual69/livTvee">Source code</a></li><li><a href="https://github.com/habitual69/livTvee/releases">Releases</a></li></ul></div>
-      </div>
-      <div class="footer__legal">
-        <span>&copy; 2026 livTvee contributors, MIT or Apache-2.0</span>
-        <div class="socials"></div>
-        <span class="credits">Not affiliated with Samsung, Jio or any broadcaster. Product names and logos are trademarks of their owners.</span>
-      </div>
+    <div class="footer__legal">
+      <span>&copy; 2026 livTvee contributors · MIT or Apache-2.0</span>
+      <span>Not affiliated with Samsung, Jio or any broadcaster. Names and logos belong to their owners.</span>
     </div>
+    <p class="footer__word" aria-hidden="true">livTvee</p>
   </div>
 </footer>
 
-<script type="module" src="assets/system.js"></script>
-<script type="module" src="assets/motion/motion.js"></script>
-<script type="module" src="assets/layout/layout.js"></script>
+<script src="site.js" defer></script>
 <script type="module" src="downloads.js"></script>
 </body>
 </html>
