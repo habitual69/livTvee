@@ -310,7 +310,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 null
             }
-            player.playJio(channel, url, dash, interceptor, drm)
+            player.playJio(channel, url, dash, interceptor, drm, quality)
             if (_epg.value[channel.id].isNullOrEmpty()) mergeEpg(mapOf(channel.id to jioApi.fetchEpg(channel.rawId)))
         }
     }

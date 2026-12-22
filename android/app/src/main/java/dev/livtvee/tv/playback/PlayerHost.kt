@@ -12,6 +12,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManagerProvider
 import androidx.media3.exoplayer.drm.FrameworkMediaDrm
@@ -49,7 +50,11 @@ class PlayerHost(context: Context) {
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
-    val player: ExoPlayer = ExoPlayer.Builder(context).build().apply {
+    val player: ExoPlayer = ExoPlayer.Builder(context)
+        // Assume a fast connection at first, so Auto opens on the best variant (as the desktop
+        // does) instead of climbing up from a low one; it adapts to the real speed after that.
+        .setBandwidthMeter(DefaultBandwidthMeter.Builder(context).setInitialBitrateEstimate(INITIAL_BITRATE).build())
+        .build().apply {
         playWhenReady = true
         // Captions start off, as on the desktop; the HUD button turns them on.
         trackSelectionParameters = trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
@@ -126,7 +131,7 @@ class PlayerHost(context: Context) {
      * Starts a JioTV stream: [interceptor] adds the channel's headers and token to every request,
      * and [drm] fetches licences for protected (DASH) channels.
      */
-    fun playJio(channel: Channel, url: String, dash: Boolean, interceptor: Interceptor, drm: MediaDrmCallback?) {
+    fun playJio(channel: Channel, url: String, dash: Boolean, interceptor: Interceptor, drm: MediaDrmCallback?, quality: Quality) {
         val client = Http.client.newBuilder().addInterceptor(interceptor).build()
         val dataSource = OkHttpDataSource.Factory(client)
         val factory = DefaultMediaSourceFactory(dataSource)
@@ -144,6 +149,7 @@ class PlayerHost(context: Context) {
             .build()
         _state.value = State(status = Status.Buffering)
         player.stop()
+        applyQuality(quality)
         player.setMediaSource(factory.createMediaSource(item))
         player.prepare()
         player.play()
@@ -175,10 +181,16 @@ class PlayerHost(context: Context) {
 
     fun release() = player.release()
 
-    /** Auto lets the player adapt; the others cap or pin the variant like the desktop app. */
+    /**
+     * The desktop's quality rules. High pins the best variant; Auto starts there (see the
+     * bandwidth estimate above) and steps down only when the connection can't keep up.
+     * Media3 would otherwise never pick a variant larger than the screen, so a 720p TV (or the
+     * emulator) never got 1080p: that limit is off, as on the desktop.
+     */
     fun applyQuality(quality: Quality) {
         val b = player.trackSelectionParameters.buildUpon()
             .clearVideoSizeConstraints()
+            .clearViewportSizeConstraints()
             .setForceHighestSupportedBitrate(false)
             .setForceLowestBitrate(false)
         when (quality) {
@@ -213,6 +225,8 @@ class PlayerHost(context: Context) {
     }
 
     companion object {
+        private const val INITIAL_BITRATE = 25_000_000L
+
         /** The desktop app's routing (`play_channel` in ui.rs), as MIME hints for Media3. */
         fun mimeTypeFor(ch: Channel, resolvedUrl: String? = null): String? {
             val path = (resolvedUrl ?: ch.streamUrl).substringBefore('?').lowercase()
