@@ -238,7 +238,7 @@ private fun Hero(
     Box(modifier.fillMaxWidth().height(ShelfHeight).ambientBackdrop(ch.id)) {
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Tok.Bg.copy(alpha = 0.85f), 0.6f to Tok.Bg.copy(alpha = 0.2f), 1f to Color.Transparent)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Tok.Bg)))
-        ChannelArt(ch, Modifier.align(Alignment.BottomEnd).padding(end = Tok.SafeH, bottom = Tok.Sp2xl).size(200.dp), corner = Tok.RL, plain = true)
+        ChannelArt(ch, Modifier.align(Alignment.BottomEnd).padding(end = Tok.SafeH, bottom = Tok.Sp2xl).size(200.dp), corner = Tok.RL)
         Row(Modifier.fillMaxSize().padding(start = Tok.SafeH, end = Tok.SafeH + 200.dp + Tok.Sp2xl, top = Tok.SafeV, bottom = Tok.Sp2xl)) {
             Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Bottom) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tok.SpS)) {

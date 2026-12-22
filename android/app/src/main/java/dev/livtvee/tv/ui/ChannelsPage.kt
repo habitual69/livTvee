@@ -117,12 +117,17 @@ fun ChannelsPage(vm: AppViewModel, page: Page) {
         Page.JioTv -> "language"
         else -> "region"
     }
+    val allWord = when (page) {
+        Page.Iptv -> "All countries"
+        Page.JioTv -> "All languages"
+        else -> "All regions"
+    }
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Tok.SpM)) {
         PageTitle(page.label, if (all.isEmpty()) null else "${shown.size} of ${all.size}", loading) {
             if (regions.size > 1) {
                 RegionButton(
-                    label = if (region == ALL) "All ${regionWord}s" else vm.regionName(region),
+                    label = if (region == ALL) allWord else vm.regionName(region),
                     flag = if (region == ALL) null else flagEmoji(region),
                     onClick = { picking = true },
                 )
@@ -155,7 +160,7 @@ fun ChannelsPage(vm: AppViewModel, page: Page) {
             title = "Choose a $regionWord",
             items = listOf(ALL to all.size) + regions,
             selected = region,
-            name = { if (it == ALL) "All ${regionWord}s" else vm.regionName(it) },
+            name = { if (it == ALL) allWord else vm.regionName(it) },
             onPick = {
                 region = it
                 category = ALL

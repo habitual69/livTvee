@@ -50,7 +50,7 @@ import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
-import coil3.compose.AsyncImage
+import dev.livtvee.tv.ui.components.ChannelArt
 import dev.livtvee.tv.app.AppViewModel
 import dev.livtvee.tv.core.Channel
 import dev.livtvee.tv.core.EpgProgram
@@ -232,9 +232,7 @@ private fun GuideRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Tok.SpS),
         ) {
-            Box(Modifier.size(40.dp, 30.dp), contentAlignment = Alignment.Center) {
-                if (ch.logoUrl.isNotEmpty()) AsyncImage(ch.logoUrl, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-            }
+            ChannelArt(ch, Modifier.size(36.dp), corner = 8.dp)
             Text(ch.name, style = MaterialTheme.typography.bodyMedium, color = Tok.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Box(Modifier.width(lineWidth).fillMaxHeight()) {

@@ -128,8 +128,8 @@ fun WideChannelCard(
             border = CardDefaults.border(border = Border.None, focusedBorder = Border.None, pressedBorder = Border.None),
             glow = CardDefaults.glow(glow = Glow.None, focusedGlow = LiftShadow),
         ) {
-            Box(Modifier.fillMaxSize().ambientBackdrop(channel.id)) {
-                ChannelArt(channel, Modifier.align(Alignment.Center).fillMaxHeight(0.62f).aspectRatio(1f), corner = Tok.RM)
+            Box(Modifier.fillMaxSize()) {
+                ChannelArt(channel, Modifier.fillMaxSize(), corner = 0.dp)
                 if (now != null) {
                     Box(
                         Modifier

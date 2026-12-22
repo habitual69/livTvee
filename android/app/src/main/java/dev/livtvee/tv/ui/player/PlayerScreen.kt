@@ -54,7 +54,7 @@ import androidx.media3.ui.PlayerView
 import androidx.tv.material3.Button
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import coil3.compose.AsyncImage
+import dev.livtvee.tv.ui.components.ChannelArt
 import dev.livtvee.tv.app.AppViewModel
 import dev.livtvee.tv.core.Channel
 import dev.livtvee.tv.core.EpgProgram
@@ -195,9 +195,8 @@ private fun sleepLabel(sleep: AppViewModel.Sleep, at: Long?): String {
 @Composable
 private fun TuningCard(ch: Channel, modifier: Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Tok.SpL)) {
-        if (ch.logoUrl.isNotEmpty()) {
-            AsyncImage(ch.logoUrl, null, Modifier.size(120.dp, 68.dp), contentScale = ContentScale.Fit)
-        }
+        // The loader tile from the design spec: 112 dp, radius 24.
+        ChannelArt(ch, Modifier.size(112.dp), corner = 24.dp)
         ActivityIndicator(size = 44.dp)
         Text(ch.name, style = MaterialTheme.typography.titleLarge, color = Tok.Text)
     }
@@ -257,14 +256,7 @@ private fun Hud(
             verticalArrangement = Arrangement.spacedBy(Tok.SpL),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tok.SpXl)) {
-                Box(
-                    Modifier.size(96.dp, 54.dp).clip(RoundedCornerShape(Tok.RM)).background(Tok.SurfaceBright),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (channel.logoUrl.isNotEmpty()) {
-                        AsyncImage(channel.logoUrl, null, Modifier.fillMaxSize().padding(Tok.SpS), contentScale = ContentScale.Fit)
-                    }
-                }
+                ChannelArt(channel, Modifier.size(96.dp, 54.dp), corner = Tok.RM)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tok.SpXs)) {
                     Text(channel.name, style = MaterialTheme.typography.titleLarge, color = Tok.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val facts = listOfNotNull(

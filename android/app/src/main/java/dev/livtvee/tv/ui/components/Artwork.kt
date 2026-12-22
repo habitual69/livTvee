@@ -128,52 +128,9 @@ fun ChannelBadges(ch: Channel, modifier: Modifier = Modifier) {
     }
 }
 
-/**
- * Square channel artwork, as the desktop's `paint_square_artwork_tile`: square Samsung art fills
- * the tile; other logos sit on the channel's ambient backdrop. Initials while nothing loaded.
- */
+/** A channel's logo tile; see [LogoTile] (one treatment for every source). */
 @Composable
-fun ChannelArt(ch: Channel, modifier: Modifier = Modifier, corner: Dp = Tok.RL, plain: Boolean = false) {
-    var aspect by remember(ch.logoUrl) { mutableFloatStateOf(0f) }
-    val fullBleed = ch.provider == Provider.SamsungTvPlus && aspect > 0f && kotlin.math.abs(aspect - 1f) <= 0.16f
-    // [plain]: a logo floating on the page (the featured area), without its own tile behind it.
-    val tile = !fullBleed && !plain
-    Box(
-        modifier
-            .clip(RoundedCornerShape(corner))
-            .then(if (tile) Modifier.ambientBackdrop(ch.id).background(Color(0x8A080A0F)) else Modifier),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (aspect == 0f || !fullBleed) {
-            if (aspect == 0f) {
-                Text(
-                    initials(ch.name),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = Tok.Primary.copy(alpha = 0.86f),
-                )
-            }
-        }
-        if (ch.logoUrl.isNotEmpty()) {
-            AsyncImage(
-                model = ch.logoUrl,
-                contentDescription = null,
-                contentScale = if (fullBleed) ContentScale.Crop else ContentScale.Fit,
-                onSuccess = { s ->
-                    val sz = s.painter.intrinsicSize
-                    aspect = if (sz.height > 0f) sz.width / sz.height else 1f
-                },
-                modifier = if (fullBleed) {
-                    Modifier.fillMaxSize()
-                } else {
-                    Modifier.fillMaxSize(if (plain) 0.86f else 0.72f).clip(RoundedCornerShape(if (plain) 10.dp else 6.dp))
-                },
-            )
-        }
-    }
-}
-
-private fun initials(name: String): String =
-    name.split(' ', '-', '_').filter { it.isNotBlank() }.take(2).joinToString("") { it.first().uppercase() }.ifEmpty { "TV" }
+fun ChannelArt(ch: Channel, modifier: Modifier = Modifier, corner: Dp = Tok.RL) = LogoTile(ch, modifier, corner)
 
 /** A thin progress bar (programme elapsed). */
 @Composable
