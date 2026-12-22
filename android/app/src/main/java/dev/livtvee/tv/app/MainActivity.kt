@@ -67,6 +67,12 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import dev.livtvee.tv.ui.JioBlue
+import dev.livtvee.tv.ui.JioTvPage
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.nativeKeyCode
@@ -188,6 +194,8 @@ private fun Shell(vm: AppViewModel, page: Page) {
     // Android focuses the top-left item at start, which would be the sidebar: keep it out of
     // reach until the page has had focus once.
     var armed by remember { mutableStateOf(false) }
+    // Right in the sidebar goes back into the page, to the item last focused there.
+    val pageFocus = remember { FocusRequester() }
     // Back from a page opens the sidebar; Back in the sidebar goes Home, then leaves the app.
     BackHandler(enabled = !menuFocused || page != Page.Home) {
         if (!menuFocused) current.tryFocus() else vm.open(Page.Home)
@@ -196,13 +204,13 @@ private fun Shell(vm: AppViewModel, page: Page) {
 
     Box(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalPageAutoFocus provides !menuFocused, LocalTopInset provides Tok.SafeV) {
-            Box(Modifier.fillMaxSize().onFocusChanged { if (it.hasFocus) armed = true }.focusGroup()) {
+            Box(Modifier.fillMaxSize().onFocusChanged { if (it.hasFocus) armed = true }.focusRequester(pageFocus).focusRestorer()) {
                 when (page) {
                     Page.Home -> HomeScreen(vm)
                     Page.Guide -> GuidePage(vm)
                     Page.Search -> SearchPage(vm)
                     Page.Settings -> SettingsPage(vm)
-                    Page.JioTv -> Unit
+                    Page.JioTv -> JioTvPage(vm)
                     else -> ChannelsPage(vm, page)
                 }
             }
@@ -213,11 +221,17 @@ private fun Shell(vm: AppViewModel, page: Page) {
                     .background(Brush.horizontalGradient(0f to Color(0xE6000000), 0.55f to Color(0x66000000), 1f to Color(0x33000000))),
             )
         }
-        Sidebar(page, current, menuFocused, armed, { menuFocused = it }, vm::open)
+        Sidebar(page, current, menuFocused, armed, { menuFocused = it }, vm::open, onRight = { pageFocus.tryFocus() })
     }
 }
 
-private class MenuItem(val page: Page, val icon: ImageVector, val label: String = page.label)
+private class MenuItem(
+    val page: Page,
+    val icon: ImageVector,
+    val label: String = page.label,
+    /** A brand badge (text and colour) in place of the icon, like the app icons in tvOS. */
+    val badge: Pair<String, Color>? = null,
+)
 
 private val mainItems = listOf(
     MenuItem(Page.Search, Icons.Filled.Search),
@@ -228,6 +242,7 @@ private val mainItems = listOf(
 
 /** The "Channels & Apps" part of the tvOS sidebar: one entry per source. */
 private val sourceItems = listOf(
+    MenuItem(Page.JioTv, Icons.Filled.PlayArrow, badge = "Jio" to JioBlue),
     MenuItem(Page.Samsung, Icons.Filled.PlayArrow),
     MenuItem(Page.Iptv, Icons.AutoMirrored.Filled.List),
     MenuItem(Page.Hd, Icons.Filled.Star),
@@ -241,6 +256,7 @@ private fun Sidebar(
     reachable: Boolean,
     onFocusChange: (Boolean) -> Unit,
     onOpen: (Page) -> Unit,
+    onRight: () -> Unit,
 ) {
     val spec = tween<androidx.compose.ui.unit.Dp>(motionMs(Tok.MotionBase))
     val shift by animateDpAsState(if (visible) 0.dp else (-(SidebarWidth + Tok.SpL)), spec, label = "sidebar")
@@ -259,6 +275,16 @@ private fun Sidebar(
             .clip(RoundedCornerShape(28.dp))
             .background(Tok.Glass)
             .onFocusChanged { onFocusChange(it.hasFocus) }
+            // The page sits under the sidebar, so the D-pad's own search can't find it: send
+            // Right there directly.
+            .onPreviewKeyEvent { e ->
+                if (e.key == Key.DirectionRight) {
+                    if (e.type == KeyEventType.KeyDown) onRight()
+                    true
+                } else {
+                    false
+                }
+            }
             // Coming in from a page lands on the page's own entry.
             .focusProperties { onEnter = { current.tryFocus() } }
             .focusGroup()
@@ -308,10 +334,15 @@ private fun SidebarEntry(item: MenuItem, selected: Boolean, current: FocusReques
     ) {
         Row(Modifier.fillMaxSize().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.size(26.dp).clip(CircleShape).background(if (focused) Color(0x1F000000) else Tok.Material),
+                Modifier.size(26.dp).clip(CircleShape).background(item.badge?.second ?: if (focused) Color(0x1F000000) else Tok.Material),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(item.icon, contentDescription = null, modifier = Modifier.size(15.dp))
+                val badge = item.badge
+                if (badge != null) {
+                    Text(badge.first, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                } else {
+                    Icon(item.icon, contentDescription = null, modifier = Modifier.size(15.dp))
+                }
             }
             Text(item.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, modifier = Modifier.padding(start = 10.dp))
         }

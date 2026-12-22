@@ -95,6 +95,7 @@ fun HomeScreen(vm: AppViewModel) {
     val hero = current ?: recent.firstOrNull() ?: sources.samsung.firstOrNull() ?: sources.iptv.firstOrNull()
     val rows = remember(sources) {
         listOfNotNull(
+            Triple("JioTV", Page.JioTv, sources.jio).takeIf { it.third.isNotEmpty() },
             Triple("Samsung TV+", Page.Samsung, sources.samsung).takeIf { it.third.isNotEmpty() },
             Triple("Free IPTV", Page.Iptv, sources.iptv).takeIf { it.third.isNotEmpty() },
         )

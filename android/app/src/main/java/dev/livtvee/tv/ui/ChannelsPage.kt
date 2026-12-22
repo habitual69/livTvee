@@ -112,7 +112,11 @@ fun ChannelsPage(vm: AppViewModel, page: Page) {
         Page.Iptv -> sources.loadingIptv
         else -> sources.loadingSamsung || sources.loadingIptv
     }
-    val regionWord = if (page == Page.Iptv) "country" else "region"
+    val regionWord = when (page) {
+        Page.Iptv -> "country"
+        Page.JioTv -> "language"
+        else -> "region"
+    }
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Tok.SpM)) {
         PageTitle(page.label, if (all.isEmpty()) null else "${shown.size} of ${all.size}", loading) {

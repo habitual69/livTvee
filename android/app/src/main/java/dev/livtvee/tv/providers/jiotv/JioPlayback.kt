@@ -148,6 +148,8 @@ class HdneaCache {
 
     fun get(channelId: String): String? = map[channelId]
 
+    fun clear() = map.clear()
+
     fun set(channelId: String, token: String) {
         if (token.isNotEmpty()) map[channelId] = token
     }

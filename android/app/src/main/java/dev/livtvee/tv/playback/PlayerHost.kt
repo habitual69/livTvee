@@ -12,13 +12,17 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManagerProvider
+import androidx.media3.exoplayer.drm.FrameworkMediaDrm
+import androidx.media3.exoplayer.drm.MediaDrmCallback
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import dev.livtvee.tv.core.Channel
 import dev.livtvee.tv.core.Http
 import dev.livtvee.tv.core.Provider
 import dev.livtvee.tv.core.Quality
 import kotlinx.coroutines.flow.MutableStateFlow
+import okhttp3.Interceptor
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -116,6 +120,39 @@ class PlayerHost(context: Context) {
         player.setMediaSource(factory.createMediaSource(item))
         player.prepare()
         player.play()
+    }
+
+    /**
+     * Starts a JioTV stream: [interceptor] adds the channel's headers and token to every request,
+     * and [drm] fetches licences for protected (DASH) channels.
+     */
+    fun playJio(channel: Channel, url: String, dash: Boolean, interceptor: Interceptor, drm: MediaDrmCallback?) {
+        val client = Http.client.newBuilder().addInterceptor(interceptor).build()
+        val dataSource = OkHttpDataSource.Factory(client)
+        val factory = DefaultMediaSourceFactory(dataSource)
+        if (drm != null) {
+            val manager = DefaultDrmSessionManager.Builder()
+                .setUuidAndExoMediaDrmProvider(C.WIDEVINE_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
+                .build(drm)
+            factory.setDrmSessionManagerProvider { manager }
+        }
+        val item = MediaItem.Builder()
+            .setUri(url)
+            .setMediaId(channel.id)
+            .setMimeType(if (dash) MimeTypes.APPLICATION_MPD else MimeTypes.APPLICATION_M3U8)
+            .apply { if (drm != null) setDrmConfiguration(MediaItem.DrmConfiguration.Builder(C.WIDEVINE_UUID).build()) }
+            .build()
+        _state.value = State(status = Status.Buffering)
+        player.stop()
+        player.setMediaSource(factory.createMediaSource(item))
+        player.prepare()
+        player.play()
+    }
+
+    /** Shows [message] in the player, for a stream that couldn't be started at all. */
+    fun showError(message: String) {
+        player.stop()
+        _state.value = State(status = Status.Error, error = message)
     }
 
     /** Shows the tuning state while the stream URL is being resolved. */

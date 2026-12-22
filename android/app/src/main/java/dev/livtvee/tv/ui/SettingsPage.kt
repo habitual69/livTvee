@@ -90,12 +90,19 @@ fun SettingsPage(vm: AppViewModel) {
         contentPadding = PaddingValues(start = Tok.SpXl, end = Tok.SafeH, top = LocalTopInset.current, bottom = Tok.SafeV),
         verticalArrangement = Arrangement.spacedBy(Tok.SpS),
     ) {
+        item { Section("JioTV") }
+        item {
+            if (vm.jioSignedIn) {
+                SettingRow("Sign out of JioTV", vm::jioSignOut, Modifier.focusRequester(first), detail = "Signed in on this TV. Your sign-in is stored encrypted on the device.")
+            } else {
+                SettingRow("Sign in to JioTV", { vm.open(AppViewModel.Page.JioTv) }, Modifier.focusRequester(first), detail = "Use your Jio mobile number and a code sent by SMS.")
+            }
+        }
         item { Section("Playback") }
         item {
             SettingRow(
                 "Picture quality",
                 { vm.setQuality(Quality.entries[(s.preferredQuality.ordinal + 1) % Quality.entries.size]) },
-                Modifier.focusRequester(first),
                 detail = "Lower quality uses less data on slow connections.",
                 value = s.preferredQuality.label,
             )
@@ -171,7 +178,7 @@ fun SettingsPage(vm: AppViewModel) {
         item {
             Note(
                 "livTvee ${BuildConfig.VERSION_NAME} for Android TV. Free and open source (MIT). " +
-                    "Channels come from Samsung TV Plus and iptv-org; livTvee hosts no streams.",
+                    "Channels come from JioTV, Samsung TV Plus and iptv-org; livTvee hosts no streams.",
             )
         }
     }
