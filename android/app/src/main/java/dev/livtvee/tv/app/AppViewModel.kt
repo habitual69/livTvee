@@ -312,7 +312,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 player.showError("JioTV didn't send a stream for this channel.")
                 return@launch
             }
-            val interceptor = JioInterceptor({ jioAuth.credentials.value }, channel.rawId, url, dash, jioTokens)
+            val interceptor = JioInterceptor({ jioAuth.credentials.value }, channel.rawId, url, dash, jioTokens, jioApi.subscriberMode)
             val drm = if (dash && live.licenseUrl.isNotEmpty()) {
                 JioDrmCallback(
                     jioApi,

@@ -64,6 +64,9 @@ internal data class PendingDeviceLimit(
     val uid: String,
 )
 
+/** The playback error for JioTV's "no eligible plans" reply. */
+const val SUBSCRIPTION_REQUIRED_MSG = "Subscription required: This JioTV channel is not included in your active Jio plan."
+
 const val SESSION_ENDED_MSG =
     "You were signed out of JioTV because your account was used on another device. Sign in again to keep watching."
 
@@ -95,7 +98,7 @@ internal fun formatPlaybackApiError(status: Int, body: String): String {
         val code = (v["code"] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull
         val msg = JioJson.str(v["message"]) ?: ""
         if (code == 3012L || msg.lowercase().contains("no eligible plans")) {
-            return "Subscription required: This JioTV channel is not included in your active Jio plan."
+            return SUBSCRIPTION_REQUIRED_MSG
         }
         if (msg.isNotEmpty()) return "JioTV playback unavailable ($status): $msg"
     }

@@ -288,6 +288,21 @@ class JioParsingTest {
         assertEquals("sid-1", api["sid"])
         assertEquals("20261222", api["srno"])
 
+        // geturl and beginsession name the subscriber (a JioFiber plan's owner), never the uid.
+        val fiber = creds.copy(uid = "uid-1", crm = "sub-1")
+        assertEquals("uid-1", JioPlayback.authHeaders(fiber)["userid"])
+        val sub = JioPlayback.subscriberHeaders(fiber)
+        assertEquals("sub-1", sub["userid"])
+        assertNull(sub["usertype"])
+        assertEquals("sub-1", JioPlayback.playbackApiHeaders(fiber, "143", "", "s", subscriber = true)["userid"])
+        assertEquals("uid-1", JioPlayback.playbackApiHeaders(fiber, "143", "", "s")["userid"])
+
+        // The CDN's own cookies go back with the token, which replaces a stored one.
+        assertEquals("a=1; __hdnea__=tok", JioPlayback.cookieHeader(mapOf("a" to "1", "__hdnea__" to "old"), "tok"))
+        assertEquals("__hdnea__=old", JioPlayback.cookieHeader(mapOf("__hdnea__" to "old"), null))
+        assertNull(JioPlayback.cookieHeader(emptyMap(), null))
+        assertEquals("a=1; __hdnea__=tok", JioPlayback.cdnHeaders(creds, "143", "tok", cookies = mapOf("a" to "1"))["cookie"])
+
         // 2026-12-22T09:08:07Z
         val now = 1_797_930_487_000L
         assertEquals("261222090807000", JioPlayback.licenceSrno(now))
