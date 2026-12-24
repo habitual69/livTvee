@@ -83,6 +83,7 @@ jobs:
           cp *.pkg.tar.zst ../dist/
           cd ../dist
           sha256sum *.AppImage *.pkg.tar.zst > SHA256SUMS
+          sha256sum --check SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: livTvee-linux-x86_64
