@@ -1,0 +1,92 @@
+name: Linux packages
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libssl-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libxkbcommon-dev libwayland-dev desktop-file-utils
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build and stage
+        run: |
+          set -eo pipefail
+          cargo build --locked --release --bin livtvee
+          version=$(cargo metadata --no-deps --format-version 1 | jq -er '.packages[] | select(.name=="livtvee") | .version')
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          mkdir -p dist arch/root/usr/share/licenses/livtvee
+          cd arch/root
+          install -Dm755 ../../target/release/livtvee usr/bin/livtvee
+          install -Dm644 ../../assets/icon/livtvee-256.png usr/share/icons/hicolor/256x256/apps/livtvee.png
+          cp ../../{LICENSE-MIT,LICENSE-APACHE,THIRD_PARTY_NOTICES.md,assets/hls.js-LICENSE.txt,assets/fonts/Inter-LICENSE.txt} usr/share/licenses/livtvee/
+          mkdir -p usr/share/applications
+          cat > usr/share/applications/livtvee.desktop <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=livTvee
+          Exec=livtvee
+          Icon=livtvee
+          Terminal=false
+          Categories=AudioVideo;Video;
+          EOF
+          desktop-file-validate usr/share/applications/livtvee.desktop
+      - name: Create AppImage
+        run: |
+          cp -a arch/root AppDir
+          curl -fsSL --retry 3 https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage -o linuxdeploy
+          chmod +x linuxdeploy
+          export APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 OUTPUT="$PWD/dist/livTvee-$VERSION-x86_64.AppImage"
+          ./linuxdeploy --appdir AppDir -e target/release/livtvee -d arch/root/usr/share/applications/livtvee.desktop -i arch/root/usr/share/icons/hicolor/256x256/apps/livtvee.png --output appimage
+          unset APPIMAGE_EXTRACT_AND_RUN
+          "$OUTPUT" --appimage-extract >/dev/null
+          test -x squashfs-root/AppRun
+          test -x squashfs-root/usr/bin/livtvee
+      - name: Build and verify pacman package
+        run: |
+          cd arch
+          cat > PKGBUILD <<'EOF'
+          pkgname=livtvee
+          pkgver=VERSION_HERE
+          pkgrel=1
+          pkgdesc='Live TV player with programme guide'
+          arch=(x86_64)
+          url='https://github.com/habitual69/livTvee'
+          license=('MIT OR Apache-2.0')
+          depends=(glibc gcc-libs alsa-lib gtk3 webkit2gtk-4.1 openssl libxkbcommon wayland libx11 libglvnd)
+          options=(!strip !debug)
+          package() {
+            cp -a "$startdir/root/usr" "$pkgdir/"
+          }
+          EOF
+          sed -i "s/VERSION_HERE/${VERSION//-/.}/" PKGBUILD
+          docker run --rm -v "$PWD:/build" -w /build archlinux:base-devel bash -ec '
+            pacman -Syu --noconfirm --needed base-devel
+            useradd -m builder
+            chown -R builder:builder /build
+            runuser -u builder -- makepkg --nodeps
+            pacman -U --noconfirm ./*.pkg.tar.zst
+            ldd /usr/bin/livtvee > /tmp/libs
+            cat /tmp/libs
+            if grep -q "not found" /tmp/libs; then exit 1; fi
+          '
+          cp *.pkg.tar.zst ../dist/
+          cd ../dist
+          sha256sum *.AppImage *.pkg.tar.zst > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: livTvee-linux-x86_64
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
