@@ -202,17 +202,49 @@ class JioApi(private val auth: JioAuth) {
         return list
     }
 
+    /**
+     * True once JioTV turned a channel down for the mobile request ("no eligible plans") and
+     * served it for the subscriber request: a plan like JioFiber's that belongs to the
+     * subscriber id. From then on this session asks the subscriber way first. Mobile-plan
+     * accounts never get here, so their requests stay as they were.
+     */
+    @Volatile
+    var subscriberMode: Boolean = false
+        private set
+
     /** Live stream URLs for [rawChannelId] (e.g. "143"). Needs a signed-in [auth]. */
     suspend fun getLiveUrl(rawChannelId: String): Result<JioLiveResult> {
         val now = auth.nowMs()
         val srno = JioPlayback.utc("yyyyMMdd", now)
-        val form = listOf(
-            "channel_id" to rawChannelId,
-            "stream_type" to "Seek",
-            "begin" to JioPlayback.utc("yyyyMMdd'T'HHmmss", now),
-            "srno" to srno,
-        )
-        return callPlaybackApi(rawChannelId, srno, form)
+        // The request that works for JioTV mobile plans.
+        val mobile = suspend {
+            val form = listOf(
+                "channel_id" to rawChannelId,
+                "stream_type" to "Seek",
+                "begin" to JioPlayback.utc("yyyyMMdd'T'HHmmss", now),
+                "srno" to srno,
+            )
+            callPlaybackApi(rawChannelId, srno, form, subscriber = false)
+        }
+        // The JioTV player SDK's live request with no programme picked, naming the subscriber.
+        val plan = suspend {
+            val form = listOf(
+                "stream_type" to "Seek",
+                "channel_id" to rawChannelId,
+                "programId" to "0",
+                "showtime" to "000000",
+                "srno" to "20",
+                "begin" to "",
+                "end" to "",
+            )
+            callPlaybackApi(rawChannelId, "", form, subscriber = true)
+        }
+        val (first, second) = if (subscriberMode) plan to mobile else mobile to plan
+        val r = first()
+        if (!r.isNoEligiblePlan()) return r
+        val r2 = second()
+        if (r2.isSuccess) subscriberMode = !subscriberMode
+        return if (r2.isSuccess) r2 else r
     }
 
     /** Catch-up stream for a past programme ([EpgProgram.srno], start and end in ms). */
@@ -227,13 +259,17 @@ class JioApi(private val auth: JioAuth) {
             "begin" to beginMs.toString(),
             "end" to endMs.toString(),
         )
-        return callPlaybackApi(rawChannelId, s, form)
+        return callPlaybackApi(rawChannelId, s, form, subscriber = subscriberMode)
     }
+
+    private fun Result<JioLiveResult>.isNoEligiblePlan(): Boolean =
+        exceptionOrNull()?.message?.startsWith(SUBSCRIPTION_REQUIRED_MSG) == true
 
     private suspend fun callPlaybackApi(
         rawChannelId: String,
         srno: String,
         form: List<Pair<String, String>>,
+        subscriber: Boolean,
     ): Result<JioLiveResult> {
         auth.ensureFreshTokens()
         val creds = auth.credentials.value
@@ -241,7 +277,7 @@ class JioApi(private val auth: JioAuth) {
 
         suspend fun send(c: JioCredentials): Result<JioResponse> {
             val body = FormBody.Builder().apply { form.forEach { (k, v) -> add(k, v) } }.build()
-            val headers = JioPlayback.playbackApiHeaders(c, rawChannelId, srno, UUID.randomUUID().toString())
+            val headers = JioPlayback.playbackApiHeaders(c, rawChannelId, srno, UUID.randomUUID().toString(), subscriber)
             return http.jioCall(request(JioConst.PLAYBACK_URL, headers).post(body).build(), "Couldn't reach JioTV")
         }
 
