@@ -226,18 +226,13 @@ class JioApi(private val auth: JioAuth) {
             )
             callPlaybackApi(rawChannelId, srno, form, subscriber = false)
         }
-        // The JioTV player SDK's live request with no programme picked, naming the subscriber.
+        // The JioTV player SDK's live request, naming the subscriber and the programme on now.
+        // JioTV answers "no eligible plans" even for channels in the plan when the request names
+        // no programme (programId 0), so the current one comes from the guide.
         val plan = suspend {
-            val form = listOf(
-                "stream_type" to "Seek",
-                "channel_id" to rawChannelId,
-                "programId" to "0",
-                "showtime" to "000000",
-                "srno" to "20",
-                "begin" to "",
-                "end" to "",
-            )
-            callPlaybackApi(rawChannelId, "", form, subscriber = true)
+            val onNow = runCatching { fetchEpg(rawChannelId, 0) }.getOrNull()
+                ?.firstOrNull { it.srno != null && it.isLiveAt(now) }
+            callPlaybackApi(rawChannelId, "", planLiveForm(rawChannelId, onNow), subscriber = true)
         }
         val (first, second) = if (subscriberMode) plan to mobile else mobile to plan
         val r = first()
@@ -260,6 +255,21 @@ class JioApi(private val auth: JioAuth) {
             "end" to endMs.toString(),
         )
         return callPlaybackApi(rawChannelId, s, form, subscriber = subscriberMode)
+    }
+
+    /** Live request of the JioTV player SDK for [program] (the one on now; null: none picked). */
+    internal fun planLiveForm(rawChannelId: String, program: EpgProgram?): List<Pair<String, String>> {
+        val srno = program?.srno ?: 0L
+        val showtime = program?.showtime?.replace(":", "")?.takeIf { it.isNotEmpty() } ?: "000000"
+        return listOf(
+            "stream_type" to "Seek",
+            "channel_id" to rawChannelId,
+            "programId" to srno.toString(),
+            "showtime" to showtime,
+            "srno" to "20" + srno.toString().dropLast(6),
+            "begin" to "",
+            "end" to "",
+        )
     }
 
     private fun Result<JioLiveResult>.isNoEligiblePlan(): Boolean =
