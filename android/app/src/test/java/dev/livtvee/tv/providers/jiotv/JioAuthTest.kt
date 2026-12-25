@@ -35,13 +35,17 @@ class JioAuthTest {
         val seen = ArrayList<Pair<Request, String>>()
         val routes = LinkedHashMap<String, Pair<Int, String>>()
 
+        /** Answers before [routes] when it returns a reply (it sees the request and its body). */
+        var respond: ((Request, String) -> Pair<Int, String>?)? = null
+
         val client: OkHttpClient = OkHttpClient.Builder().addInterceptor(
             Interceptor { chain ->
                 val req = chain.request()
                 val body = req.body?.let { b -> Buffer().also { b.writeTo(it) }.readUtf8() }.orEmpty()
                 seen += req to body
                 val url = req.url.toString()
-                val (code, text) = routes.entries.firstOrNull { url.startsWith(it.key) }?.value ?: (404 to "")
+                val (code, text) = respond?.invoke(req, body)
+                    ?: routes.entries.firstOrNull { url.startsWith(it.key) }?.value ?: (404 to "")
                 Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(code).message("")
                     .body(text.toResponseBody("application/json".toMediaType())).build()
             },
@@ -162,11 +166,17 @@ class JioAuthTest {
         val api = JioApi(auth)
         val err = api.getLiveUrl("143").exceptionOrNull()?.message.orEmpty()
         assertTrue(err, err.startsWith("Subscription required"))
-        val req = fake.seen.single().first
+        // The mobile request first, unchanged; then the subscriber request, refused as well.
+        val calls = fake.seen.filter { it.first.url.toString().startsWith(JioConst.PLAYBACK_URL) }
+        assertEquals(2, calls.size)
+        val req = calls[0].first
         assertEquals("143", req.header("channel_id"))
         assertEquals("android_mobile", req.header("x-platform"))
         assertEquals("19700101", req.header("srno"))
-        assertTrue(fake.seen.single().second.contains("stream_type=Seek"))
+        assertEquals("uid", req.header("userid"))
+        assertEquals("JIO", req.header("usertype"))
+        assertTrue(calls[0].second.contains("stream_type=Seek"))
+        assertEquals("crm", calls[1].first.header("userid"))
 
         assertEquals(
             "Please sign in to JioTV first.",
@@ -186,6 +196,75 @@ class JioAuthTest {
         assertEquals("tok", live.hdnea)
         assertEquals("https://c/bpk-tv/x/high.m3u8?hdnea=tok", live.hlsBitrates.high)
         assertFalse(live.shouldPreferDash())
+    }
+
+    @Test
+    fun planChannelsFallBackToTheSubscriberRequest(): Unit = runBlocking {
+        val fake = Fake()
+        val ok = 200 to """{"result":"https://c/bpk-tv/x/index.m3u8?__hdnea__=tok"}"""
+        val refused = 403 to """{"code":3012,"message":"No eligible plans found"}"""
+        // Like a JioFiber plan: JioTV serves the channel only to the subscriber id, and only when
+        // the request names the programme on now.
+        fake.respond = { req, body ->
+            if (!req.url.toString().startsWith(JioConst.PLAYBACK_URL)) {
+                null
+            } else if (req.header("userid") == "crm" && body.contains("programId=251225183000123")) {
+                ok
+            } else {
+                refused
+            }
+        }
+        // The guide's programme on now (the clock is 10,000 s; epochs are in seconds).
+        fake.routes["https://jiotvapi.cdn.jio.com/apis/v1.3/getepg/get"] = 200 to """{"epg":[
+            {"srno":251225183000123,"showname":"Now","showtime":"18:30:00","startEpoch":9000,"endEpoch":11000}]}"""
+        val auth = JioAuth(FakeStore(signedIn.copy(lastTokenRefreshTs = 10_000, lastSsoRefreshTs = 10_000)), "dev", fake.client) {
+            10_000_000L
+        }
+        val api = JioApi(auth)
+        fun playbackCalls() = fake.seen.filter { it.first.url.toString().startsWith(JioConst.PLAYBACK_URL) }
+        assertFalse(api.subscriberMode)
+        assertEquals("tok", api.getLiveUrl("144").getOrThrow().hdnea)
+        assertTrue(api.subscriberMode)
+        assertEquals(2, playbackCalls().size)
+        val plan = playbackCalls()[1]
+        assertNull(plan.first.header("usertype"))
+        assertNull(plan.first.header("srno"))
+        assertEquals(
+            "stream_type=Seek&channel_id=144&programId=251225183000123&showtime=183000&srno=20251225183&begin=&end=",
+            plan.second,
+        )
+
+        // The next channel goes straight to the subscriber request.
+        fake.seen.clear()
+        assertTrue(api.getLiveUrl("145").isSuccess)
+        assertEquals(listOf("crm"), playbackCalls().map { it.first.header("userid") })
+    }
+
+    @Test
+    fun planFormWithoutAProgrammeIsTheBlankOne() {
+        val api = JioApi(JioAuth(FakeStore(), "dev", Fake().client))
+        assertEquals(
+            listOf(
+                "stream_type" to "Seek", "channel_id" to "7", "programId" to "0", "showtime" to "000000",
+                "srno" to "20", "begin" to "", "end" to "",
+            ),
+            api.planLiveForm("7", null),
+        )
+    }
+
+    @Test
+    fun mobilePlansSendOneUnchangedRequest(): Unit = runBlocking {
+        val fake = Fake()
+        fake.routes[JioConst.PLAYBACK_URL] = 200 to """{"result":"https://c/bpk-tv/x/index.m3u8?__hdnea__=tok"}"""
+        val auth = JioAuth(FakeStore(signedIn.copy(lastTokenRefreshTs = 10_000, lastSsoRefreshTs = 10_000)), "dev", fake.client) {
+            10_000_000L
+        }
+        val api = JioApi(auth)
+        assertTrue(api.getLiveUrl("143").isSuccess)
+        assertFalse(api.subscriberMode)
+        val req = fake.seen.single().first
+        assertEquals("uid", req.header("userid"))
+        assertEquals("JIO", req.header("usertype"))
     }
 
     @Test

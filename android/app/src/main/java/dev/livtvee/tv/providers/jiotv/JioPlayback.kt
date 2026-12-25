@@ -53,9 +53,32 @@ object JioPlayback {
         return h
     }
 
-    /** Headers for the playback (`geturl`) API call: auth headers plus `x-platform` and a session id. */
-    fun playbackApiHeaders(creds: JioCredentials, channelId: String, srno: String, sid: String): Map<String, String> =
-        authHeaders(creds, channelId, srno) + mapOf("x-platform" to "android_mobile", "sid" to sid)
+    /**
+     * Headers for a `geturl` call that names the subscriber, as the JioTV player SDK sends them: `userid` is the subscriber id, not the account's uid, and there is no
+     * `usertype`. A JioFiber plan belongs to the subscriber id, so with the uid JioTV answers
+     * "no eligible plans" for the plan's channels.
+     */
+    fun subscriberHeaders(creds: JioCredentials, channelId: String = "", srno: String = ""): Map<String, String> {
+        val h = LinkedHashMap(authHeaders(creds, channelId, srno))
+        h.remove("usertype")
+        if (creds.crm.isNotEmpty() && isHeaderSafe(creds.crm)) h["userid"] = creds.crm
+        return h
+    }
+
+    /**
+     * Headers for the playback (`geturl`) API call: auth headers ([subscriberHeaders] when
+     * [subscriber]) plus `x-platform` and a session id.
+     */
+    fun playbackApiHeaders(
+        creds: JioCredentials,
+        channelId: String,
+        srno: String,
+        sid: String,
+        subscriber: Boolean = false,
+    ): Map<String, String> {
+        val base = if (subscriber) subscriberHeaders(creds, channelId, srno) else authHeaders(creds, channelId, srno)
+        return base + mapOf("x-platform" to "android_mobile", "sid" to sid)
+    }
 
     /**
      * Headers for CDN requests (manifests and segments), like the proxy's `fetch_jio_cdn`: the
@@ -67,12 +90,25 @@ object JioPlayback {
         channelId: String,
         hdnea: String?,
         includeAuth: Boolean = true,
+        cookies: Map<String, String> = emptyMap(),
     ): Map<String, String> {
         val h = LinkedHashMap<String, String>()
         if (includeAuth) h += authHeaders(creds, channelId)
         h["user-agent"] = JioConst.USER_AGENT_PLAYTV
-        if (!hdnea.isNullOrEmpty() && isHeaderSafe(hdnea)) h["cookie"] = hdneaCookie(hdnea)
+        cookieHeader(cookies, hdnea)?.let { h["cookie"] = it }
         return h
+    }
+
+    /**
+     * The CDN's own cookies ([cookies], name to value, from earlier `Set-Cookie` replies) plus
+     * `__hdnea__` from [hdnea], which wins over a stored one. Null when there is nothing to send.
+     */
+    fun cookieHeader(cookies: Map<String, String>, hdnea: String?): String? {
+        val pairs = ArrayList<String>()
+        for ((k, v) in cookies) if (k != "__hdnea__" && isHeaderSafe(k) && isHeaderSafe(v)) pairs += "$k=$v"
+        val tok = hdnea?.takeIf { it.isNotEmpty() && isHeaderSafe(it) } ?: cookies["__hdnea__"]?.takeIf { isHeaderSafe(it) }
+        if (!tok.isNullOrEmpty()) pairs += hdneaCookie(tok)
+        return pairs.takeIf { it.isNotEmpty() }?.joinToString("; ")
     }
 
     /** Headers for an HLS AES-128 key request (the proxy's `JioKey` upstream). */
