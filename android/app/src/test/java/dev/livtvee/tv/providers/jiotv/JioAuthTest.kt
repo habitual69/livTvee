@@ -167,15 +167,16 @@ class JioAuthTest {
         val err = api.getLiveUrl("143").exceptionOrNull()?.message.orEmpty()
         assertTrue(err, err.startsWith("Subscription required"))
         // The mobile request first, unchanged; then the subscriber request, refused as well.
-        assertEquals(2, fake.seen.size)
-        val req = fake.seen[0].first
+        val calls = fake.seen.filter { it.first.url.toString().startsWith(JioConst.PLAYBACK_URL) }
+        assertEquals(2, calls.size)
+        val req = calls[0].first
         assertEquals("143", req.header("channel_id"))
         assertEquals("android_mobile", req.header("x-platform"))
         assertEquals("19700101", req.header("srno"))
         assertEquals("uid", req.header("userid"))
         assertEquals("JIO", req.header("usertype"))
-        assertTrue(fake.seen[0].second.contains("stream_type=Seek"))
-        assertEquals("crm", fake.seen[1].first.header("userid"))
+        assertTrue(calls[0].second.contains("stream_type=Seek"))
+        assertEquals("crm", calls[1].first.header("userid"))
 
         assertEquals(
             "Please sign in to JioTV first.",
@@ -202,25 +203,53 @@ class JioAuthTest {
         val fake = Fake()
         val ok = 200 to """{"result":"https://c/bpk-tv/x/index.m3u8?__hdnea__=tok"}"""
         val refused = 403 to """{"code":3012,"message":"No eligible plans found"}"""
-        // Like a JioFiber plan: JioTV serves the channel only to the subscriber id.
-        fake.respond = { req, _ -> if (req.url.toString().startsWith(JioConst.PLAYBACK_URL)) (if (req.header("userid") == "crm") ok else refused) else null }
+        // Like a JioFiber plan: JioTV serves the channel only to the subscriber id, and only when
+        // the request names the programme on now.
+        fake.respond = { req, body ->
+            if (!req.url.toString().startsWith(JioConst.PLAYBACK_URL)) {
+                null
+            } else if (req.header("userid") == "crm" && body.contains("programId=251225183000123")) {
+                ok
+            } else {
+                refused
+            }
+        }
+        // The guide's programme on now (the clock is 10,000 s; epochs are in seconds).
+        fake.routes["https://jiotvapi.cdn.jio.com/apis/v1.3/getepg/get"] = 200 to """{"epg":[
+            {"srno":251225183000123,"showname":"Now","showtime":"18:30:00","startEpoch":9000,"endEpoch":11000}]}"""
         val auth = JioAuth(FakeStore(signedIn.copy(lastTokenRefreshTs = 10_000, lastSsoRefreshTs = 10_000)), "dev", fake.client) {
             10_000_000L
         }
         val api = JioApi(auth)
+        fun playbackCalls() = fake.seen.filter { it.first.url.toString().startsWith(JioConst.PLAYBACK_URL) }
         assertFalse(api.subscriberMode)
         assertEquals("tok", api.getLiveUrl("144").getOrThrow().hdnea)
         assertTrue(api.subscriberMode)
-        assertEquals(2, fake.seen.size)
-        val plan = fake.seen[1]
+        assertEquals(2, playbackCalls().size)
+        val plan = playbackCalls()[1]
         assertNull(plan.first.header("usertype"))
         assertNull(plan.first.header("srno"))
-        assertEquals("stream_type=Seek&channel_id=144&programId=0&showtime=000000&srno=20&begin=&end=", plan.second)
+        assertEquals(
+            "stream_type=Seek&channel_id=144&programId=251225183000123&showtime=183000&srno=20251225183&begin=&end=",
+            plan.second,
+        )
 
         // The next channel goes straight to the subscriber request.
         fake.seen.clear()
         assertTrue(api.getLiveUrl("145").isSuccess)
-        assertEquals(listOf("crm"), fake.seen.map { it.first.header("userid") })
+        assertEquals(listOf("crm"), playbackCalls().map { it.first.header("userid") })
+    }
+
+    @Test
+    fun planFormWithoutAProgrammeIsTheBlankOne() {
+        val api = JioApi(JioAuth(FakeStore(), "dev", Fake().client))
+        assertEquals(
+            listOf(
+                "stream_type" to "Seek", "channel_id" to "7", "programId" to "0", "showtime" to "000000",
+                "srno" to "20", "begin" to "", "end" to "",
+            ),
+            api.planLiveForm("7", null),
+        )
     }
 
     @Test
