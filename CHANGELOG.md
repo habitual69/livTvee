@@ -26,6 +26,8 @@ All notable changes to livTvee are recorded here. The format follows
 - Catch-up no longer switches to the live channel when its link expires, or when you change the
   quality.
 - Protected streams keep playing after a pause longer than two minutes.
+- Linux and macOS: Korean channel names, and other text in scripts such as Hindi, Tamil or Arabic,
+  no longer show as empty boxes. On Linux the fonts for them must be installed.
 - After one protected channel failed, later ones didn't try again until livTvee was restarted.
 
 ## [0.2.1] - 2026-12-22

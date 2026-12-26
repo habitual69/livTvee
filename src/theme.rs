@@ -137,6 +137,75 @@ pub fn bold() -> egui::FontFamily {
     egui::FontFamily::Name("bold".into())
 }
 
+/// Font files, with the face to use in each, in the order to try them.
+#[cfg(not(target_os = "linux"))]
+fn system_fallback_fonts() -> Vec<(std::path::PathBuf, u32)> {
+    let paths: &[&str] = if cfg!(windows) {
+        &[
+            "C:\\Windows\\Fonts\\malgun.ttf",
+            "C:\\Windows\\Fonts\\msyh.ttc",
+            "C:\\Windows\\Fonts\\YuGothM.ttc",
+            "C:\\Windows\\Fonts\\Nirmala.ttc",
+            "C:\\Windows\\Fonts\\seguisym.ttf",
+            "C:\\Windows\\Fonts\\seguiemj.ttf",
+        ]
+    } else {
+        &[
+            "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+            "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        ]
+    };
+    paths.iter().map(|p| (p.into(), 0)).collect()
+}
+
+/// Linux keeps fonts in different places, so ask fontconfig for one per script.
+#[cfg(target_os = "linux")]
+fn system_fallback_fonts() -> Vec<(std::path::PathBuf, u32)> {
+    const LANGS: &[&str] = &[
+        "ko", "zh-cn", "ja", "hi", "bn", "ta", "te", "kn", "ml", "gu", "pa", "or", "ar",
+    ];
+    // Start them all first: one after the other they would hold up the launch.
+    let lookups: Vec<_> = LANGS
+        .iter()
+        .map(|lang| {
+            let child = std::process::Command::new("fc-match")
+                .args(["-f", "%{file}\n%{index}\n%{lang}"])
+                .arg(format!("sans-serif:lang={lang}"))
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn();
+            (lang, child)
+        })
+        .collect();
+    let mut found: Vec<(std::path::PathBuf, u32)> = Vec::new();
+    for (lang, child) in lookups {
+        let Ok(out) = child.and_then(|c| c.wait_with_output()) else {
+            tracing::warn!("fc-match failed for {lang}: that script may show as boxes");
+            continue;
+        };
+        if let Some(font) = parse_fc_match(&String::from_utf8_lossy(&out.stdout), lang) {
+            // One CJK file covers three languages.
+            if !found.iter().any(|(path, _)| *path == font.0) {
+                found.push(font);
+            }
+        }
+    }
+    found
+}
+
+/// Reads "file\nindex\nlanguages". fc-match always names some font, so check that it has `lang`.
+#[cfg(target_os = "linux")]
+fn parse_fc_match(out: &str, lang: &str) -> Option<(std::path::PathBuf, u32)> {
+    let mut lines = out.lines();
+    let (file, index, langs) = (lines.next()?, lines.next()?, lines.next()?);
+    // The high bits of the index pick a variable font's named style.
+    let index = index.parse::<u32>().ok()? & 0xffff;
+    langs
+        .split('|')
+        .any(|l| l == lang)
+        .then(|| (file.into(), index))
+}
+
 pub fn build_font_definitions() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     for (name, bytes) in [
@@ -164,32 +233,32 @@ pub fn build_font_definitions() -> egui::FontDefinitions {
         fonts.families.insert(fam, stack);
     }
 
-    // Add system CJK (Korean/Chinese/Japanese), Indic, Symbol, and Emoji fallbacks
-    // so non-ASCII channel & category labels never render as missing glyph boxes.
-    let fallbacks = [
-        ("cjk_kr", "C:\\Windows\\Fonts\\malgun.ttf"),
-        ("cjk_sc", "C:\\Windows\\Fonts\\msyh.ttc"),
-        ("cjk_jp", "C:\\Windows\\Fonts\\YuGothM.ttc"),
-        ("indic", "C:\\Windows\\Fonts\\Nirmala.ttc"),
-        ("segoe_sym", "C:\\Windows\\Fonts\\seguisym.ttf"),
-        ("segoe_emj", "C:\\Windows\\Fonts\\seguiemj.ttf"),
+    // System fonts for the scripts Inter lacks (Korean, Chinese, Japanese, Indic, Arabic, symbols),
+    // so channel names and programme titles never show as empty boxes.
+    let families = [
+        egui::FontFamily::Proportional,
+        egui::FontFamily::Monospace,
+        semibold(),
+        bold(),
     ];
-    for (name, path) in fallbacks {
-        if let Ok(bytes) = std::fs::read(path) {
-            fonts.font_data.insert(
-                name.to_string(),
-                std::sync::Arc::new(egui::FontData::from_owned(bytes)),
-            );
-            if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
-                fam.push(name.to_string());
-            }
-            if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
-                fam.push(name.to_string());
-            }
-            for weighted in [semibold(), bold()] {
-                if let Some(fam) = fonts.families.get_mut(&weighted) {
-                    fam.push(name.to_string());
-                }
+    for (i, (path, index)) in system_fallback_fonts().into_iter().enumerate() {
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        // egui panics on a font it can't read.
+        if ab_glyph::FontRef::try_from_slice_and_index(&bytes, index).is_err() {
+            tracing::warn!("skipping unreadable font {}", path.display());
+            continue;
+        }
+        let name = format!("system_{i}");
+        let mut data = egui::FontData::from_owned(bytes);
+        data.index = index;
+        fonts
+            .font_data
+            .insert(name.clone(), std::sync::Arc::new(data));
+        for family in &families {
+            if let Some(stack) = fonts.families.get_mut(family) {
+                stack.push(name.clone());
             }
         }
     }
@@ -2175,6 +2244,36 @@ mod tests {
             });
         }
         out
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn fc_match_output_is_only_used_for_its_language() {
+        let out = "/fonts/Noto Sans CJK.ttc\n65538\nen|ja|ko|zh-cn";
+        assert_eq!(
+            parse_fc_match(out, "ko"),
+            Some(("/fonts/Noto Sans CJK.ttc".into(), 2))
+        );
+        assert_eq!(parse_fc_match(out, "hi"), None);
+        assert_eq!(parse_fc_match("", "ko"), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn korean_and_hindi_have_glyphs_when_the_system_has_fonts() {
+        let covers = |lang: &str| {
+            std::process::Command::new("fc-match")
+                .args(["-f", "%{file}\n%{index}\n%{lang}"])
+                .arg(format!("sans-serif:lang={lang}"))
+                .output()
+                .is_ok_and(|o| parse_fc_match(&String::from_utf8_lossy(&o.stdout), lang).is_some())
+        };
+        let fonts = egui::epaint::text::Fonts::new(1.0, 1024, build_font_definitions());
+        for (lang, c) in [("ko", '조'), ("hi", 'ह')] {
+            for family in [egui::FontFamily::Proportional, semibold(), bold()] {
+                assert!(!covers(lang) || fonts.has_glyph(&egui::FontId::new(14.0, family), c));
+            }
+        }
     }
 
     #[test]
