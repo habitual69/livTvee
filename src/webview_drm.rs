@@ -31,12 +31,28 @@ pub struct EmbeddedDrmWebView {
 }
 
 /// The URL actually loaded: the page starts in rounded-frame mode when embedded in the player page.
-fn page_url(url: &str, rounded: bool) -> String {
+pub(crate) fn page_url(url: &str, rounded: bool) -> String {
     if !rounded {
         return url.to_string();
     }
     let sep = if url.contains('?') { '&' } else { '?' };
     format!("{url}{sep}frame=rounded")
+}
+
+/// True for the app's own player page, false for a streaming site.
+pub(crate) fn is_player_page(url: &str) -> bool {
+    url.starts_with("http://127.0.0.1:")
+}
+
+/// Runs in every page. A streaming site's fullscreen button only fills the web view, so tell the
+/// app to fill the screen too. The player page has its own fullscreen command.
+const SITE_FULLSCREEN_JS: &str = "if(location.hostname!=='127.0.0.1')\
+document.addEventListener('fullscreenchange',function(){\
+window.ipc.postMessage(document.fullscreenElement?'fullscreen-on':'unfullscreen');});";
+
+/// Whether a page may send the app this command: the player page any, a site only fullscreen.
+fn ipc_allowed(page: &str, command: &str) -> bool {
+    is_player_page(page) || matches!(command, "fullscreen-on" | "unfullscreen")
 }
 
 impl Default for EmbeddedDrmWebView {
@@ -293,7 +309,11 @@ impl EmbeddedDrmWebView {
                         .with_autoplay(true)
                         .with_background_color((0, 0, 0, 255))
                         .with_bounds(wry_bounds)
+                        .with_initialization_script(SITE_FULLSCREEN_JS)
                         .with_ipc_handler(move |req| {
+                            if !ipc_allowed(&req.uri().to_string(), req.body()) {
+                                return;
+                            }
                             if req.body() == "page-ready" {
                                 ready_ref.store(true, std::sync::atomic::Ordering::SeqCst);
                                 ctx_ref.request_repaint();
@@ -358,10 +378,12 @@ impl EmbeddedDrmWebView {
                         self.last_bounds = Some(rect);
                     }
                     // Reveal once the page has painted (or after 6 s, in case it never says so).
+                    // Streaming sites never do.
+                    let reveal_after = if is_player_page(url) { 6.0 } else { 1.5 };
                     let ready = self.page_ready.load(std::sync::atomic::Ordering::SeqCst)
                         || self
                             .loading_since
-                            .is_none_or(|t| t.elapsed().as_secs_f32() > 6.0);
+                            .is_none_or(|t| t.elapsed().as_secs_f32() > reveal_after);
                     if !self.visible {
                         if ready {
                             let _ = wv.set_visible(true);
@@ -452,7 +474,15 @@ pub fn run_drm_webview(url: &str, title: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::page_url;
+    use super::{ipc_allowed, page_url};
+
+    #[test]
+    fn sites_can_only_ask_for_fullscreen() {
+        assert!(ipc_allowed("http://127.0.0.1:4000/drm/player?id=1", "stop"));
+        assert!(ipc_allowed("https://www.sonyliv.com/", "unfullscreen"));
+        assert!(!ipc_allowed("https://www.sonyliv.com/", "stop"));
+        assert!(!ipc_allowed("http://127.0.0.1.example.com/", "stop"));
+    }
 
     #[test]
     fn page_url_adds_rounded_flag_only_when_embedded_rounded() {

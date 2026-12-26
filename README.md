@@ -96,8 +96,9 @@ tvOS 18. Everything works with the D-pad.
 | | |
 |---|---|
 | 📺 **Three sources, one library** | **Samsung TV Plus** (free, many regions) · **JioTV** (sign in with an SMS code, with catch-up) · **Free IPTV** from [iptv-org](https://github.com/iptv-org/iptv) by country, plus your own **M3U playlists** with XMLTV guides |
+| 🎬 **Streaming sites** | Open **SonyLIV**, **ZEE5** and **JioHotstar** inside the app (Windows and Linux) and sign in on their own pages with your subscription. Their channels don't appear in livTvee's guide or search |
 | 🗓️ **TV guide** | A timeline across all providers, programme details, "up next", and **reminders** that tell you when a show starts |
-| ▶️ **A real player** | Native HLS, AES-128 HLS, MPEG-TS and MP4 playback; Widevine DRM in an embedded WebView2 player (Windows only); quality and audio-track choice; sleep timer; fullscreen; mini player |
+| ▶️ **A real player** | Native HLS, AES-128 HLS, MPEG-TS and MP4 playback; Widevine DRM inside the app (Windows and Linux); quality and audio-track choice; sleep timer; fullscreen; mini player |
 | ⌨️ **Keyboard first** | ↑/↓ change channel · type a number to tune · Backspace for the last channel · Space, M, +/− · F/F11 fullscreen · `?` lists every shortcut |
 | ⭐ **Everyday comforts** | Favourites, Continue watching, Ctrl+K search, resume the last channel at launch, remembered volume |
 | ✨ **Frosted-glass design** | An Apple TV–inspired interface with the Inter typeface, artwork-tinted backgrounds, smooth motion and a custom title bar |
@@ -114,8 +115,9 @@ tvOS 18. Everything works with the D-pad.
 | Android TV | Android TV or Google TV with Android 7.0 or later (ARM or x86). No ffmpeg needed. |
 | ffmpeg | Required for non-DRM playback on every platform; not bundled. Install it on your `PATH`. On Windows you can also put `ffmpeg.exe` next to `livtvee.exe`; on macOS livTvee also checks the standard Homebrew binary locations. Get a build from [ffmpeg.org](https://ffmpeg.org/download.html). |
 | WebView2 | Windows only. Microsoft's Edge WebView2 Runtime is needed for protected (DRM) channels. |
+| Chrome, Edge or Brave | Linux only. One of them must be installed for protected (DRM) channels, with X11 or XWayland. |
 
-**Playback limit:** Protected (DRM) channels are supported only on Windows. macOS and Linux support non-DRM playback; channel availability still depends on each source.
+**Playback limit:** Protected (DRM) channels are supported on Windows and Linux, though on Linux the protected Samsung TV Plus channels tried so far didn't play. macOS supports non-DRM playback; channel availability still depends on each source.
 
 ## Install
 
@@ -132,7 +134,7 @@ tvOS 18. Everything works with the D-pad.
    - Windows: `winget install Gyan.FFmpeg`
    - macOS (with Homebrew): `brew install ffmpeg`
    - Ubuntu: `sudo apt install ffmpeg`
-3. Open livTvee and choose a channel. Protected channels require Windows with WebView2.
+3. Open livTvee and choose a channel. Protected channels need WebView2 on Windows, or Chrome, Edge or Brave on Linux.
 
 ### Android TV
 
@@ -174,6 +176,7 @@ Everything is stored locally. On Windows, the data folder is `%LOCALAPPDATA%\liv
 | `credentials.json` | JioTV session tokens (only if you sign in) |
 | `device_id.txt` | A random ID that JioTV uses to identify this device |
 | `iptv-org\` | Cached iptv-org catalogue and guides (refreshed every 24 hours) |
+| `webview2\` (Windows), `drm-browser/` (Linux) | Browser data for protected channels and streaming sites, including your sign-ins to those sites |
 | `logs\livtvee.log` | The log of the latest run (release builds) |
 
 livTvee has no analytics, telemetry or update check. It only contacts the services you use,
@@ -185,6 +188,7 @@ when you use them:
 | JioTV | `*.jio.com` | Sign-in, channels, guide, playback, licences |
 | iptv-org | `iptv-org.github.io` | Free channel catalogue |
 | epgshare01 | `epgshare01.online` | Guides for free channels |
+| SonyLIV, ZEE5, JioHotstar | Their own websites and whatever those load, such as ads and analytics | Only when you open one on the Streaming page |
 | Your playlists and their streams | Whatever URLs you add or the catalogue lists | Playlists, guides, video |
 
 All streams pass through a small proxy inside the app that listens on `127.0.0.1` only. Signing
@@ -199,14 +203,14 @@ development and troubleshooting:
 |---|---|
 | `RUST_LOG` | Log level filter, e.g. `RUST_LOG=livtvee=debug` (default `info`) |
 | `LIVTVEE_AUTOPLAY` | Play a channel at launch, e.g. `sam:IN2100002GD` or `jio:143` |
-| `LIVTVEE_START_TAB` | Open a page at launch: `guide`, `jio`, `samsung`, `hd`, `favourites`, `settings` or `signin` |
+| `LIVTVEE_START_TAB` | Open a page at launch: `guide`, `jio`, `samsung`, `hd`, `streaming`, `favourites`, `settings` or `signin` |
 
 ## Troubleshooting
 
 - **"Failed to launch ffmpeg"**: install FFmpeg and ensure it is on your `PATH` (or in a standard Homebrew location on macOS). On Windows, you can also put `ffmpeg.exe` next to `livtvee.exe`.
 - **A free IPTV channel won't play**: many public streams go offline. livTvee hides a channel that
   failed for the rest of the session; use *Show N offline* above the list to bring them back.
-- **Protected (DRM) channels**: these are Windows-only. If the player is blank on Windows, install or repair the
+- **Protected (DRM) channels**: these play on Windows and Linux. On Linux, install Google Chrome, Microsoft Edge or Brave. If the player is blank on Windows, install or repair the
   [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
 - **Anything else**: locate `logs/livtvee.log` in your application's data folder (on Windows, `%LOCALAPPDATA%\livtvee\livTvee\data\logs\livtvee.log`) and attach it to a bug report, after removing anything personal.
 

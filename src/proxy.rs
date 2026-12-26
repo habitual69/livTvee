@@ -31,20 +31,54 @@ use uuid::Uuid;
 /// `None` on a Samsung entry means "use the Samsung catalogue headers".
 type CustomHeaders = Arc<Vec<(String, String)>>;
 
+/// A past JioTV programme being replayed. Everything registered for its stream carries this, so
+/// refreshing an expired token asks JioTV for the same programme again, never the live channel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Catchup {
+    pub srno: i64,
+    pub begin_ms: i64,
+    pub end_ms: i64,
+}
+
+impl Catchup {
+    fn from_query(srno: Option<i64>, begin: Option<i64>, end: Option<i64>) -> Option<Self> {
+        Some(Self {
+            srno: srno?,
+            begin_ms: begin?,
+            end_ms: end?,
+        })
+    }
+
+    /// The query parameters that carry this through the local player and playlist URLs.
+    fn query_suffix(&self) -> String {
+        format!(
+            "&catchup_srno={}&begin={}&end={}",
+            self.srno, self.begin_ms, self.end_ms
+        )
+    }
+}
+
+fn catchup_suffix(catchup: Option<Catchup>) -> String {
+    catchup.map(|c| c.query_suffix()).unwrap_or_default()
+}
+
 #[derive(Debug, Clone)]
 enum UpstreamKind {
     JioManifest {
         url: String,
         channel_id: String,
         quality: Quality,
+        catchup: Option<Catchup>,
     },
     JioKey {
         url: String,
         channel_id: String,
+        catchup: Option<Catchup>,
     },
     JioSegment {
         url: String,
         channel_id: String,
+        catchup: Option<Catchup>,
     },
     SamsungManifest {
         url: String,
@@ -64,6 +98,7 @@ enum UpstreamKind {
         channel_id: String,
         provider: Provider,
         quality: Quality,
+        catchup: Option<Catchup>,
     },
     DrmLicense {
         license_url: String,
@@ -79,6 +114,8 @@ struct DrmDashBase {
     extra_query: String,
     channel_id: String,
     provider: Provider,
+    quality: Quality,
+    catchup: Option<Catchup>,
 }
 
 struct EntryStore {
@@ -298,6 +335,7 @@ impl ProxyState {
             start_ms: cur.map(|p| p.start_ms).unwrap_or(0),
             end_ms: cur.map(|p| p.end_ms).unwrap_or(0),
             next_title: nxt.map(|p| p.title.clone()).unwrap_or_default(),
+            is_catchup: false,
         }
     }
 
@@ -495,22 +533,36 @@ impl ProxyState {
         }
     }
 
-    pub async fn hls_url_for_jio_catchup(
+    pub fn hls_url_for_jio_catchup(
         &self,
         raw_channel_id: &str,
-        srno: i64,
-        begin_ms: i64,
-        end_ms: i64,
+        catchup: Catchup,
         quality: Quality,
     ) -> String {
         format!(
-            "{}/hls/live/{}?q={}&catchup_srno={}&begin={}&end={}",
+            "{}/hls/live/{}?q={}{}",
             self.base_url(),
             urlencoding::encode(raw_channel_id),
             quality.as_str(),
-            srno,
-            begin_ms,
-            end_ms
+            catchup.query_suffix()
+        )
+    }
+
+    /// The protected (Widevine) player page for a past JioTV programme.
+    pub fn drm_player_url_for_jio_catchup(
+        &self,
+        raw_channel_id: &str,
+        catchup: Catchup,
+        title: &str,
+        quality: Quality,
+    ) -> String {
+        format!(
+            "{}/drm/player?provider=jio&id={}&q={}{}&title={}",
+            self.base_url(),
+            urlencoding::encode(raw_channel_id),
+            quality.as_str(),
+            catchup.query_suffix(),
+            urlencoding::encode(title)
         )
     }
 }
@@ -650,14 +702,16 @@ fn parse_quality(q: Option<&str>) -> Quality {
 async fn resolve_jio_playback(
     state: &ProxyState,
     channel_id: &str,
-    srno: Option<i64>,
-    begin: Option<i64>,
-    end: Option<i64>,
+    catchup: Option<Catchup>,
 ) -> Result<JioLiveResult, String> {
-    if let (Some(s), Some(b), Some(e)) = (srno, begin, end) {
-        state.jiotv.get_catchup_url(channel_id, s, b, e).await
-    } else {
-        state.jiotv.get_live_url(channel_id).await
+    match catchup {
+        Some(c) => {
+            state
+                .jiotv
+                .get_catchup_url(channel_id, c.srno, c.begin_ms, c.end_ms)
+                .await
+        }
+        None => state.jiotv.get_live_url(channel_id).await,
     }
 }
 
@@ -667,15 +721,8 @@ async fn hls_live_handler(
     Query(query): Query<LiveQuery>,
 ) -> Response {
     let quality = parse_quality(query.q.as_deref());
-    let live = match resolve_jio_playback(
-        &state,
-        &channel_id,
-        query.catchup_srno,
-        query.begin,
-        query.end,
-    )
-    .await
-    {
+    let catchup = Catchup::from_query(query.catchup_srno, query.begin, query.end);
+    let live = match resolve_jio_playback(&state, &channel_id, catchup).await {
         Ok(res) => res,
         Err(err) => return (StatusCode::BAD_GATEWAY, err).into_response(),
     };
@@ -698,6 +745,7 @@ async fn hls_live_handler(
             url: hls_url,
             channel_id: channel_id.clone(),
             quality,
+            catchup,
         })
         .await;
     let target = format!("{}/hls/manifest/{id}.m3u8", state.base_url());
@@ -966,6 +1014,7 @@ async fn hls_manifest_handler(State(state): State<ProxyState>, Path(id): Path<St
             url,
             channel_id,
             quality,
+            catchup,
         } => {
             let mut effective_url = url.clone();
             let (mut status, mut body, mut last_err) =
@@ -976,7 +1025,7 @@ async fn hls_manifest_handler(State(state): State<ProxyState>, Path(id): Path<St
 
             if !status.is_success() {
                 state.hdnea_cache.write().await.remove(&channel_id);
-                if let Ok(fresh_live) = state.jiotv.get_live_url(&channel_id).await {
+                if let Ok(fresh_live) = resolve_jio_playback(&state, &channel_id, catchup).await {
                     if !fresh_live.hdnea.is_empty() {
                         state.set_hdnea(&channel_id, fresh_live.hdnea.clone()).await;
                     }
@@ -1035,7 +1084,7 @@ async fn hls_manifest_handler(State(state): State<ProxyState>, Path(id): Path<St
                 &state,
                 &text,
                 &effective_url,
-                Some(&channel_id),
+                Some((&channel_id, catchup)),
                 Some(quality),
                 None,
             )
@@ -1189,10 +1238,12 @@ async fn rewrite_m3u8(
     state: &ProxyState,
     body: &str,
     base_url: &str,
-    jio_channel_id: Option<&str>,
+    jio: Option<(&str, Option<Catchup>)>,
     preferred_quality: Option<Quality>,
     custom: Option<CustomHeaders>,
 ) -> String {
+    let jio_channel_id = jio.map(|(id, _)| id);
+    let catchup = jio.and_then(|(_, c)| c);
     // Standard JioTV streams: record what the master playlist offers and what we picked.
     if let (Some(q), Some(ch_id)) = (preferred_quality, jio_channel_id) {
         let offered = master_variant_heights(body);
@@ -1297,6 +1348,7 @@ async fn rewrite_m3u8(
                         .register_entry(UpstreamKind::JioKey {
                             url: resolved,
                             channel_id: ch.to_string(),
+                            catchup,
                         })
                         .await;
                     format!("{}/hls/key/{key_id}.key", state.base_url())
@@ -1334,6 +1386,7 @@ async fn rewrite_m3u8(
                                 url: resolved,
                                 channel_id: ch.to_string(),
                                 quality: Quality::Auto,
+                                catchup,
                             })
                             .await;
                         format!("{}/hls/manifest/{id}.m3u8", state.base_url())
@@ -1343,6 +1396,7 @@ async fn rewrite_m3u8(
                             .register_entry(UpstreamKind::JioSegment {
                                 url: resolved,
                                 channel_id: ch.to_string(),
+                                catchup,
                             })
                             .await;
                         format!("{}/hls/seg/{id}{ext}", state.base_url())
@@ -1394,6 +1448,7 @@ async fn rewrite_m3u8(
                             url: resolved,
                             channel_id: ch.to_string(),
                             quality: Quality::Auto,
+                            catchup,
                         })
                         .await
                 }
@@ -1416,6 +1471,7 @@ async fn rewrite_m3u8(
                         .register_entry(UpstreamKind::JioSegment {
                             url: resolved,
                             channel_id: ch.to_string(),
+                            catchup,
                         })
                         .await
                 }
@@ -1461,7 +1517,11 @@ async fn hls_key_handler(State(state): State<ProxyState>, Path(id): Path<String>
             )
                 .into_response()
         }
-        UpstreamKind::JioKey { url, channel_id } => {
+        UpstreamKind::JioKey {
+            url,
+            channel_id,
+            catchup,
+        } => {
             let fetch_key = |target_url: &str| {
                 let state = &state;
                 let channel_id = &channel_id;
@@ -1542,7 +1602,7 @@ async fn hls_key_handler(State(state): State<ProxyState>, Path(id): Path<String>
             if status == StatusCode::FORBIDDEN || status == StatusCode::UNAUTHORIZED {
                 let _ = state.jiotv.refresh_access_token().await;
                 state.hdnea_cache.write().await.remove(&channel_id);
-                if let Ok(fresh_live) = state.jiotv.get_live_url(&channel_id).await {
+                if let Ok(fresh_live) = resolve_jio_playback(&state, &channel_id, catchup).await {
                     if !fresh_live.hdnea.is_empty() {
                         state.set_hdnea(&channel_id, fresh_live.hdnea.clone()).await;
                     }
@@ -1653,7 +1713,11 @@ async fn hls_seg_handler(
                 .body(Body::from(bytes))
                 .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
         }
-        UpstreamKind::JioSegment { url, channel_id } => {
+        UpstreamKind::JioSegment {
+            url,
+            channel_id,
+            catchup,
+        } => {
             let mut res =
                 match fetch_jio_cdn(&state, &url, &channel_id, range_hdr.as_deref(), true).await {
                     Ok(v) => v,
@@ -1661,7 +1725,7 @@ async fn hls_seg_handler(
                 };
             if res.status == StatusCode::FORBIDDEN || res.status == StatusCode::UNAUTHORIZED {
                 state.hdnea_cache.write().await.remove(&channel_id);
-                if let Ok(fresh_live) = state.jiotv.get_live_url(&channel_id).await {
+                if let Ok(fresh_live) = resolve_jio_playback(&state, &channel_id, catchup).await {
                     if !fresh_live.hdnea.is_empty() {
                         state.set_hdnea(&channel_id, fresh_live.hdnea.clone()).await;
                     }
@@ -1741,6 +1805,11 @@ struct DrmPlayerQuery {
     provider: String,
     id: String,
     q: Option<String>,
+    catchup_srno: Option<i64>,
+    begin: Option<i64>,
+    end: Option<i64>,
+    /// Programme title, for catch-up.
+    title: Option<String>,
 }
 
 async fn drm_hls_player_handler(
@@ -1774,11 +1843,13 @@ async fn drm_hls_player_handler(
         .get(&ch_key)
         .map(|c| c.name.clone())
         .unwrap_or_else(|| format!("JioTV {}", query.id));
+    let catchup = Catchup::from_query(query.catchup_srno, query.begin, query.end);
     let hls_url = format!(
-        "{}/hls/live/{}?q={}",
+        "{}/hls/live/{}?q={}{}",
         state.base_url(),
         urlencoding::encode(&query.id),
-        quality.as_str()
+        quality.as_str(),
+        catchup_suffix(catchup)
     );
     Html(render_hls_player_html(&ch_name, &hls_url)).into_response()
 }
@@ -1830,6 +1901,7 @@ async fn drm_player_handler(
                     channel_id: ch.raw_id.clone(),
                     provider: Provider::SamsungTvPlus,
                     quality,
+                    catchup: None,
                 })
                 .await;
             format!("{}/drm/mpd/{mpd_id}", state.base_url())
@@ -1886,31 +1958,34 @@ async fn drm_player_handler(
         .map(|c| c.name.clone())
         .unwrap_or_else(|| format!("JioTV {}", query.id));
 
-    let live = match state.jiotv.get_live_url(&query.id).await {
+    let catchup = Catchup::from_query(query.catchup_srno, query.begin, query.end);
+    let live = match resolve_jio_playback(&state, &query.id, catchup).await {
         Ok(res) => res,
         Err(e) => {
-            tracing::warn!("drm_player get_live_url failed id={}: {e}", query.id);
+            tracing::warn!("drm_player playback lookup failed id={}: {e}", query.id);
             return (StatusCode::BAD_GATEWAY, e).into_response();
         }
     };
-    if !live.hdnea.is_empty() {
-        state.set_hdnea(&query.id, live.hdnea.clone()).await;
+    if let Some(token) = live.mpd_token(quality) {
+        state.set_hdnea(&query.id, token).await;
     }
 
     let mpd_url = live.select_best_mpd(quality);
     let hls_fallback_page = format!(
-        "{}/drm/hls-player?provider=jio&id={}&q={}",
+        "{}/drm/hls-player?provider=jio&id={}&q={}{}",
         state.base_url(),
         urlencoding::encode(&query.id),
-        quality.as_str()
+        quality.as_str(),
+        catchup_suffix(catchup)
     );
 
     if mpd_url.is_empty() {
         let hls_url = format!(
-            "{}/hls/live/{}?q={}",
+            "{}/hls/live/{}?q={}{}",
             state.base_url(),
             urlencoding::encode(&query.id),
-            quality.as_str()
+            quality.as_str(),
+            catchup_suffix(catchup)
         );
         return Html(render_hls_player_html(&ch_name, &hls_url)).into_response();
     }
@@ -1924,6 +1999,7 @@ async fn drm_player_handler(
                 channel_id: query.id.clone(),
                 provider: Provider::JioTv,
                 quality,
+                catchup,
             })
             .await;
         format!("{}/drm/mpd/{mpd_id}", state.base_url())
@@ -1943,9 +2019,17 @@ async fn drm_player_handler(
         None
     };
 
-    let meta = state
+    let mut meta = state
         .build_drm_meta(ch_opt.as_ref(), &ch_name, &ch_key, quality)
         .await;
+    if catchup.is_some() {
+        // The guide data above describes what is on air now, not the programme being replayed.
+        meta.is_catchup = true;
+        meta.show_title = query.title.clone().unwrap_or_default();
+        meta.start_ms = 0;
+        meta.end_ms = 0;
+        meta.next_title = String::new();
+    }
     let html = render_drm_player_html(
         &meta,
         &play_url,
@@ -1968,6 +2052,7 @@ async fn drm_mpd_handler(State(state): State<ProxyState>, Path(id): Path<String>
         channel_id,
         provider,
         quality,
+        catchup,
     }) = state.get_entry(&id).await
     else {
         return (StatusCode::NOT_FOUND, "Unknown MPD token").into_response();
@@ -1991,9 +2076,9 @@ async fn drm_mpd_handler(State(state): State<ProxyState>, Path(id): Path<String>
                     active_url = stripped;
                 }
                 if res.status == StatusCode::FORBIDDEN || res.status == StatusCode::UNAUTHORIZED {
-                    if let Ok(live) = state.jiotv.get_live_url(&channel_id).await {
-                        if !live.hdnea.is_empty() {
-                            state.set_hdnea(&channel_id, live.hdnea.clone()).await;
+                    if let Ok(live) = resolve_jio_playback(&state, &channel_id, catchup).await {
+                        if let Some(token) = live.mpd_token(quality) {
+                            state.set_hdnea(&channel_id, token).await;
                         }
                         let fresh = live.select_best_mpd(quality);
                         if !fresh.is_empty() {
@@ -2105,6 +2190,8 @@ async fn drm_mpd_handler(State(state): State<ProxyState>, Path(id): Path<String>
                 extra_query,
                 channel_id,
                 provider,
+                quality,
+                catchup,
             },
         );
     }
@@ -2231,6 +2318,20 @@ async fn drm_dash_segment_handler(
                 .await
                 {
                     res = r2;
+                }
+                // Tokens last about two minutes, so one can expire while the player is paused.
+                if res.status == StatusCode::FORBIDDEN || res.status == StatusCode::UNAUTHORIZED {
+                    let channel_id = &base_info.channel_id;
+                    let fresh = resolve_jio_playback(&state, channel_id, base_info.catchup).await;
+                    if let Some(token) = fresh.ok().and_then(|f| f.mpd_token(base_info.quality)) {
+                        state.set_hdnea(channel_id, token).await;
+                        let range = range_hdr.as_deref();
+                        if let Ok(r3) =
+                            fetch_jio_cdn(&state, &stripped, channel_id, range, false).await
+                        {
+                            res = r3;
+                        }
+                    }
                 }
             }
             tracing::info!(
@@ -2388,6 +2489,25 @@ mod tests {
     use super::*;
     use crate::store::AppStore;
 
+    #[test]
+    fn catchup_needs_every_part_and_survives_the_url() {
+        assert_eq!(Catchup::from_query(Some(1), Some(2), None), None);
+        let c = Catchup {
+            srno: 251225001,
+            begin_ms: 1_000,
+            end_ms: 2_000,
+        };
+        let url = Url::parse(&format!("http://127.0.0.1/x?q=auto{}", c.query_suffix())).unwrap();
+        let get = |k: &str| {
+            url.query_pairs()
+                .find(|(name, _)| name == k)
+                .and_then(|(_, v)| v.parse::<i64>().ok())
+        };
+        let back = Catchup::from_query(get("catchup_srno"), get("begin"), get("end"));
+        assert_eq!(back, Some(c));
+        assert_eq!(catchup_suffix(None), "");
+    }
+
     #[tokio::test]
     async fn m3u8_rewrites_aes_key_and_segments() {
         let http = Client::new();
@@ -2411,16 +2531,36 @@ mod tests {
             quality_reports: Arc::new(std::sync::Mutex::new(HashMap::new())),
         };
 
+        let replay = Catchup {
+            srno: 7,
+            begin_ms: 1,
+            end_ms: 2,
+        };
         let m3u8 = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"https://tv.media.jio.com/keys/143.pkey\"\n#EXTINF:4.0,\nseg001.ts\n";
         let out = rewrite_m3u8(
             &state,
             m3u8,
             "https://cdn.jio.com/bpk-tv/live/index.m3u8?__hdnea__=tok123",
-            Some("143"),
+            Some(("143", Some(replay))),
             Some(Quality::High),
             None,
         )
         .await;
+
+        // A refresh of any of these must ask for the same past programme, not live TV.
+        let kept = state
+            .entries
+            .lock()
+            .unwrap()
+            .map
+            .values()
+            .filter(|e| {
+                matches!(e,
+                    UpstreamKind::JioKey { catchup, .. }
+                    | UpstreamKind::JioSegment { catchup, .. } if *catchup == Some(replay))
+            })
+            .count();
+        assert_eq!(kept, 2);
 
         assert!(out.contains("http://127.0.0.1:55555/hls/key/"));
         assert!(out.contains(".key\""));

@@ -163,6 +163,21 @@ impl JioLiveResult {
         String::new()
     }
 
+    /// The CDN token for the DASH stream. JioTV signs the HLS and DASH folders of a catch-up
+    /// programme separately, so the DASH URL's own token wins over the general one.
+    pub fn mpd_token(&self, quality: Quality) -> Option<String> {
+        extract_hdnea(&self.select_best_mpd(quality))
+            .or_else(|| Some(self.hdnea.clone()).filter(|t| !t.is_empty()))
+    }
+
+    /// True when this stream has to play in the Widevine page: it is protected, or it only comes
+    /// as DASH, which the native player isn't used for.
+    pub fn needs_drm_player(&self, quality: Quality) -> bool {
+        self.should_prefer_dash()
+            || (self.select_best_hls(quality).is_empty()
+                && !self.select_best_mpd(quality).is_empty())
+    }
+
     /// Mirrors Vistaar's `parsePlay` check: Star/Sony/timesplay DRM streams and
     /// `/Fallback/` or non-`/bpk-tv/` HLS paths when a DASH/Widevine MPD exists.
     pub fn should_prefer_dash(&self) -> bool {
@@ -1457,7 +1472,7 @@ pub fn strip_hdnea(url: &str) -> String {
 }
 
 fn append_hdnea_inplace(url: &mut String, tok: &str) {
-    if url.is_empty() || tok.is_empty() || url.contains("hdnea=") {
+    if url.is_empty() || tok.is_empty() || extract_hdnea(url).is_some() {
         return;
     }
     let sep = if url.contains('?') { '&' } else { '?' };
@@ -1602,6 +1617,46 @@ mod tests {
             hdnea: String::new(),
         };
         assert!(res.should_prefer_dash());
+    }
+
+    #[test]
+    fn dash_uses_its_own_token() {
+        let mut mpd = "https://cdn.jio.com/WDVCatchup/index.mpd?__hdnea__=dash".to_string();
+        append_hdnea_inplace(&mut mpd, "hls");
+        assert!(
+            !mpd.contains("hls"),
+            "a signed URL keeps only its own token"
+        );
+        let mut res = JioLiveResult {
+            hls_bitrates: Bitrates::default(),
+            result_url: String::new(),
+            mpd_bitrates: Bitrates::default(),
+            mpd_result: mpd,
+            license_url: String::new(),
+            is_drm: false,
+            algo_name: String::new(),
+            hdnea: "hls".into(),
+        };
+        assert_eq!(res.mpd_token(Quality::Auto).as_deref(), Some("dash"));
+        res.mpd_result = "https://cdn.jio.com/live/index.mpd".into();
+        assert_eq!(res.mpd_token(Quality::Auto).as_deref(), Some("hls"));
+    }
+
+    #[test]
+    fn dash_only_streams_need_the_drm_player() {
+        let mut res = JioLiveResult {
+            hls_bitrates: Bitrates::default(),
+            result_url: String::new(),
+            mpd_bitrates: Bitrates::default(),
+            mpd_result: "https://cdn.jio.com/bpk-tv/catchup.mpd".into(),
+            license_url: String::new(),
+            is_drm: false,
+            algo_name: String::new(),
+            hdnea: String::new(),
+        };
+        assert!(res.needs_drm_player(Quality::Auto));
+        res.hls_bitrates.auto = "https://cdn.jio.com/bpk-tv/catchup.m3u8".into();
+        assert!(!res.needs_drm_player(Quality::Auto));
     }
 
     #[test]

@@ -30,7 +30,7 @@ Useful while developing:
 |---|---|
 | `RUST_LOG=livtvee=debug` | More logging |
 | `LIVTVEE_AUTOPLAY=sam:IN2100002GD` | Start playing a channel immediately |
-| `LIVTVEE_START_TAB=guide` | Open a page at launch (`guide`, `jio`, `samsung`, `hd`, `favourites`, `settings`, `signin`) |
+| `LIVTVEE_START_TAB=guide` | Open a page at launch (`guide`, `jio`, `samsung`, `hd`, `streaming`, `favourites`, `settings`, `signin`) |
 | `LIVTVEE_IPTV_DIR=<folder>` | Folder of real iptv-org API files, for the ignored iptv-org tests |
 
 ## Before you open a pull request
@@ -76,6 +76,8 @@ sign-in).
 | `src/player.rs` | Native player: ffmpeg process, frames, audio, A/V sync |
 | `src/proxy.rs` | Local `127.0.0.1` proxy: HLS rewriting, DASH and Widevine relay, player pages |
 | `src/webview_drm.rs`, `src/shaka_html.rs` | Embedded WebView2 player for DRM channels |
+| `src/linux_drm.rs` | The same player on Linux: hosts a Chrome, Edge or Brave window inside the app |
+| `src/streaming.rs` | The streaming services whose websites open in the same embedded player |
 | `src/samsung.rs`, `src/jiotv.rs`, `src/iptv.rs`, `src/xmltv.rs` | Provider clients and parsers |
 | `src/models.rs`, `src/store.rs` | Shared types and the JSON files on disk |
 | `assets/` | Bundled Shaka Player, hls.js and the Inter font (see THIRD_PARTY_NOTICES.md) |

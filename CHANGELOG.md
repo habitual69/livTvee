@@ -6,6 +6,30 @@ All notable changes to livTvee are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Linux: protected (Widevine) JioTV channels play inside the livTvee window. This needs Google
+  Chrome, Microsoft Edge or Brave, and X11 or XWayland. Protected Samsung TV Plus channels open
+  there too, but the ones tried so far didn't play: their licence server refused, or the browser
+  didn't support their protection.
+- JioTV catch-up plays protected programmes in the built-in player.
+- Streaming page: open the SonyLIV, ZEE5 and JioHotstar websites inside livTvee on Windows and
+  Linux, and sign in there with your own subscription. On macOS they open in your browser.
+
+### Changed
+
+- The volume starts at 50% instead of 85%, or 100% on protected channels. Protected channels now
+  remember the volume you set.
+
+### Fixed
+
+- Catch-up no longer switches to the live channel when its link expires, or when you change the
+  quality.
+- Protected streams keep playing after a pause longer than two minutes.
+- Linux and macOS: Korean channel names, and other text in scripts such as Hindi, Tamil or Arabic,
+  no longer show as empty boxes. On Linux the fonts for them must be installed.
+- After one protected channel failed, later ones didn't try again until livTvee was restarted.
+
 ## [0.2.1] - 2026-12-22
 
 ### Added

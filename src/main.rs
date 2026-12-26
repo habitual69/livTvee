@@ -10,6 +10,8 @@
 
 mod iptv;
 mod jiotv;
+#[cfg(target_os = "linux")]
+mod linux_drm;
 mod logos;
 mod models;
 mod player;
@@ -17,10 +19,13 @@ mod proxy;
 mod samsung;
 mod shaka_html;
 mod store;
+mod streaming;
 mod theme;
 mod ui;
 mod ui_guide;
 mod ui_settings;
+// On Linux `linux_drm` replaces its embedded player; the page and window helpers are shared.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 mod webview_drm;
 mod xmltv;
 
@@ -77,7 +82,8 @@ fn main() {
         ))
         .expect("Failed to start local proxy server");
 
-    let native_options = eframe::NativeOptions {
+    #[allow(unused_mut)]
+    let mut native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([840.0, 560.0])
@@ -92,6 +98,14 @@ fn main() {
             )),
         ..Default::default()
     };
+    // Protected channels are hosted inside the window through X11, which Wayland windows can't do.
+    #[cfg(target_os = "linux")]
+    if linux_drm::can_embed() {
+        use winit::platform::x11::EventLoopBuilderExtX11;
+        native_options.event_loop_builder = Some(Box::new(|builder| {
+            builder.with_x11();
+        }));
+    }
 
     eframe::run_native(
         "livTvee",

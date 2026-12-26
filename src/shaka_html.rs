@@ -61,11 +61,31 @@ pub struct DrmOverlayMeta {
     pub start_ms: i64,
     pub end_ms: i64,
     pub next_title: String,
+    /// Replaying a past programme, so the page must not say "LIVE".
+    pub is_catchup: bool,
+}
+
+/// Starts a player page at the volume last used in one, or the default. It is kept in a cookie
+/// because the app's port, and with it the page's local storage, changes at every launch.
+fn volume_js() -> String {
+    format!(
+        r#"function savedVolume() {{
+      const m = document.cookie.match(/(?:^|; )livtvee_volume=([0-9.]+)/);
+      const v = m ? parseFloat(m[1]) : NaN;
+      return v >= 0 && v <= 1 ? v : {default};
+    }}
+    video.volume = savedVolume();
+    video.addEventListener("volumechange", () => {{
+      document.cookie = "livtvee_volume=" + video.volume.toFixed(2) + "; path=/; max-age=31536000; SameSite=Strict";
+    }});"#,
+        default = crate::models::DEFAULT_VOLUME
+    )
 }
 
 pub fn render_hls_player_html(title: &str, hls_url: &str) -> String {
     let esc_title = html_escape(title);
     let url_js = js_escape(hls_url);
+    let volume_js = volume_js();
     let audio_js = AUDIO_LANG_JS;
     format!(
         r#"<!DOCTYPE html>
@@ -193,6 +213,7 @@ pub fn render_hls_player_html(title: &str, hls_url: &str) -> String {
       else if (e.key === "f" || e.key === "F" || e.key === "F11") {{ e.preventDefault(); sendCmd("fullscreen"); }}
     }});
     const video = document.getElementById("video");
+    {volume_js}
     if (video) {{
       video.addEventListener("click", (e) => {{
         if (window.innerWidth <= 520 && e.clientY < window.innerHeight - 48) {{
@@ -271,6 +292,7 @@ pub fn render_drm_player_html(
     fallback_hls_player_url: Option<&str>,
 ) -> String {
     let esc_ch_name = html_escape(&meta.channel_name);
+    let volume_js = volume_js();
     let show_heading = if meta.show_title.is_empty() {
         &meta.channel_name
     } else {
@@ -295,6 +317,11 @@ pub fn render_drm_player_html(
         .map(|s| format!("\"{}\"", js_escape(s)))
         .unwrap_or_else(|| "null".to_string());
     let audio_js = AUDIO_LANG_JS;
+    let on_air_badge = if meta.is_catchup {
+        r#"<span class="live-word">CATCH-UP</span>"#
+    } else {
+        r#"<span class="live-dot"></span><span class="live-word">LIVE</span>"#
+    };
 
     format!(
         r#"<!DOCTYPE html>
@@ -809,7 +836,7 @@ pub fn render_drm_player_html(
         <img class="hud-logo" src="{esc_logo}" alt="" onerror="this.style.display='none'" />
         <div class="hud-titles">
           <div class="hud-eyebrow">
-            <span class="live-dot"></span><span class="live-word">LIVE</span>
+            {on_air_badge}
             <span class="hud-sep"></span><span class="hud-ch">{esc_ch_name}</span>
           </div>
           <div class="hud-title-row">
@@ -883,7 +910,7 @@ pub fn render_drm_player_html(
             <button class="btn icon-only" data-act="mute" id="btn-mute" title="Mute">
               <svg id="mute-icon" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
             </button>
-            <input id="vol-slider" type="range" min="0" max="1" step="0.02" value="0.85" />
+            <input id="vol-slider" type="range" min="0" max="1" step="0.02" />
           </div>
         </div>
 
@@ -918,6 +945,7 @@ pub fn render_drm_player_html(
     // Tell the app the page has painted, so it can swap its native loader for this one.
     requestAnimationFrame(() => requestAnimationFrame(() => {{
       if (window.ipc && typeof window.ipc.postMessage === "function") window.ipc.postMessage("page-ready");
+      else fetch("/drm/cmd/page-ready", {{ method: "POST" }}).catch(() => {{}});
     }}));
     (() => {{
       const fav = document.getElementById("fav-btn");
@@ -931,6 +959,9 @@ pub fn render_drm_player_html(
         document.getElementById("fs-path").setAttribute("d", fs ? FS_EXIT : FS_ENTER);
         document.getElementById("fs-btn").title = fs ? "Exit fullscreen (Esc)" : "Fullscreen (F)";
         document.getElementById("fs-exit").style.display = fs ? "inline-flex" : "none";
+        if (new URLSearchParams(location.search).get("frame") === "rounded") {{
+          document.documentElement.classList.toggle("rounded", !fs);
+        }}
       }}
       window.addEventListener("resize", syncFs);
       syncFs();
@@ -1018,7 +1049,11 @@ pub fn render_drm_player_html(
       else if (act === "fit") toggleFit();
     }});
     const volSlider = document.getElementById("vol-slider");
-    if (volSlider) volSlider.addEventListener("input", (e) => setVol(e.target.value));
+    {volume_js}
+    if (volSlider) {{
+      volSlider.value = video.volume;
+      volSlider.addEventListener("input", (e) => setVol(e.target.value));
+    }}
     const retryBtn = document.getElementById("retry-drm-btn");
     if (retryBtn) retryBtn.addEventListener("click", () => window.location.reload());
 
@@ -1473,7 +1508,10 @@ pub fn render_drm_player_html(
         clearWatchdog();
         console.error("Load failed:", err);
         dbgPost("catch_err:" + describeErr(err));
-        showStatus("Failed to load DRM stream: " + describeErr(err));
+        const gone = err && Array.isArray(err.data) && err.data[1] === 404;
+        showStatus({is_catchup} && gone
+          ? "JioTV has no recording of this programme. Try another one."
+          : "Failed to load DRM stream: " + describeErr(err));
       }}
     }}
 
@@ -1542,6 +1580,7 @@ pub fn render_drm_player_html(
 "#,
         start_ms = meta.start_ms,
         end_ms = meta.end_ms,
+        is_catchup = meta.is_catchup,
     )
 }
 
@@ -1571,6 +1610,8 @@ mod tests {
         assert!(hls_html.contains("id=\"audio-select\""));
         assert!(hls_html.contains("AUDIO_TRACKS_UPDATED"));
         assert!(hls_html.contains("formatAudioName"));
+        assert!(hls_html.contains("video.volume = savedVolume();"));
+        assert!(hls_html.contains("v <= 1 ? v : 0.5;"));
 
         let drm_html = render_drm_player_html(
             &DrmOverlayMeta {
@@ -1584,6 +1625,19 @@ mod tests {
             "http://127.0.0.1:8080/dashtime",
             None,
         );
+        assert!(drm_html.contains("video.volume = savedVolume();"));
+        assert!(drm_html.contains(">LIVE<"));
+        let replay_html = render_drm_player_html(
+            &DrmOverlayMeta {
+                is_catchup: true,
+                ..Default::default()
+            },
+            "http://127.0.0.1:8080/mpd",
+            None,
+            "http://127.0.0.1:8080/dashtime",
+            None,
+        );
+        assert!(replay_html.contains(">CATCH-UP<") && !replay_html.contains(">LIVE<"));
         assert!(drm_html.contains("id=\"audio-select\""));
         assert!(drm_html.contains("selectAudioLanguage"));
         assert!(drm_html.contains("getAudioLanguagesAndRoles"));

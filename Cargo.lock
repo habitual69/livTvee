@@ -2768,6 +2768,7 @@ checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 name = "livtvee"
 version = "0.2.1"
 dependencies = [
+ "ab_glyph",
  "axum",
  "base64 0.22.1",
  "bytes",
@@ -2778,6 +2779,7 @@ dependencies = [
  "egui",
  "flate2",
  "image",
+ "libc",
  "open",
  "raw-window-handle",
  "regex",
@@ -2795,8 +2797,10 @@ dependencies = [
  "urlencoding",
  "uuid",
  "windows-sys 0.59.0",
+ "winit",
  "winresource",
  "wry",
+ "x11rb",
 ]
 
 [[package]]
