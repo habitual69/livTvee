@@ -2778,6 +2778,7 @@ dependencies = [
  "egui",
  "flate2",
  "image",
+ "libc",
  "open",
  "raw-window-handle",
  "regex",
@@ -2795,8 +2796,10 @@ dependencies = [
  "urlencoding",
  "uuid",
  "windows-sys 0.59.0",
+ "winit",
  "winresource",
  "wry",
+ "x11rb",
 ]
 
 [[package]]

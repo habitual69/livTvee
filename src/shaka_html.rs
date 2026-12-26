@@ -61,6 +61,8 @@ pub struct DrmOverlayMeta {
     pub start_ms: i64,
     pub end_ms: i64,
     pub next_title: String,
+    /// Replaying a past programme, so the page must not say "LIVE".
+    pub is_catchup: bool,
 }
 
 pub fn render_hls_player_html(title: &str, hls_url: &str) -> String {
@@ -295,6 +297,11 @@ pub fn render_drm_player_html(
         .map(|s| format!("\"{}\"", js_escape(s)))
         .unwrap_or_else(|| "null".to_string());
     let audio_js = AUDIO_LANG_JS;
+    let on_air_badge = if meta.is_catchup {
+        r#"<span class="live-word">CATCH-UP</span>"#
+    } else {
+        r#"<span class="live-dot"></span><span class="live-word">LIVE</span>"#
+    };
 
     format!(
         r#"<!DOCTYPE html>
@@ -809,7 +816,7 @@ pub fn render_drm_player_html(
         <img class="hud-logo" src="{esc_logo}" alt="" onerror="this.style.display='none'" />
         <div class="hud-titles">
           <div class="hud-eyebrow">
-            <span class="live-dot"></span><span class="live-word">LIVE</span>
+            {on_air_badge}
             <span class="hud-sep"></span><span class="hud-ch">{esc_ch_name}</span>
           </div>
           <div class="hud-title-row">
@@ -918,6 +925,7 @@ pub fn render_drm_player_html(
     // Tell the app the page has painted, so it can swap its native loader for this one.
     requestAnimationFrame(() => requestAnimationFrame(() => {{
       if (window.ipc && typeof window.ipc.postMessage === "function") window.ipc.postMessage("page-ready");
+      else fetch("/drm/cmd/page-ready", {{ method: "POST" }}).catch(() => {{}});
     }}));
     (() => {{
       const fav = document.getElementById("fav-btn");
@@ -931,6 +939,9 @@ pub fn render_drm_player_html(
         document.getElementById("fs-path").setAttribute("d", fs ? FS_EXIT : FS_ENTER);
         document.getElementById("fs-btn").title = fs ? "Exit fullscreen (Esc)" : "Fullscreen (F)";
         document.getElementById("fs-exit").style.display = fs ? "inline-flex" : "none";
+        if (new URLSearchParams(location.search).get("frame") === "rounded") {{
+          document.documentElement.classList.toggle("rounded", !fs);
+        }}
       }}
       window.addEventListener("resize", syncFs);
       syncFs();
@@ -1473,7 +1484,10 @@ pub fn render_drm_player_html(
         clearWatchdog();
         console.error("Load failed:", err);
         dbgPost("catch_err:" + describeErr(err));
-        showStatus("Failed to load DRM stream: " + describeErr(err));
+        const gone = err && Array.isArray(err.data) && err.data[1] === 404;
+        showStatus({is_catchup} && gone
+          ? "JioTV has no recording of this programme. Try another one."
+          : "Failed to load DRM stream: " + describeErr(err));
       }}
     }}
 
@@ -1542,6 +1556,7 @@ pub fn render_drm_player_html(
 "#,
         start_ms = meta.start_ms,
         end_ms = meta.end_ms,
+        is_catchup = meta.is_catchup,
     )
 }
 
@@ -1584,6 +1599,18 @@ mod tests {
             "http://127.0.0.1:8080/dashtime",
             None,
         );
+        assert!(drm_html.contains(">LIVE<"));
+        let replay_html = render_drm_player_html(
+            &DrmOverlayMeta {
+                is_catchup: true,
+                ..Default::default()
+            },
+            "http://127.0.0.1:8080/mpd",
+            None,
+            "http://127.0.0.1:8080/dashtime",
+            None,
+        );
+        assert!(replay_html.contains(">CATCH-UP<") && !replay_html.contains(">LIVE<"));
         assert!(drm_html.contains("id=\"audio-select\""));
         assert!(drm_html.contains("selectAudioLanguage"));
         assert!(drm_html.contains("getAudioLanguagesAndRoles"));

@@ -1,13 +1,16 @@
 use crate::iptv::{self, GuideRequest, IptvCatalog, IptvGuide, IptvRequest};
 use crate::jiotv::{JioTvClient, SessionCheck, VerifyOtpOutcome};
+#[cfg(target_os = "linux")]
+use crate::linux_drm::EmbeddedDrmWebView;
 use crate::logos::LogoCache;
 use crate::models::{
     AppSettings, Channel, EpgProgram, JioCredentials, PlaybackTarget, Provider, Quality, Reminder,
 };
 use crate::player::{NativePlayer, PlayerStatus, VIDEO_ASPECT};
-use crate::proxy::{ProxyState, QualityReport};
+use crate::proxy::{Catchup, ProxyState, QualityReport};
 use crate::samsung;
 use crate::store::AppStore;
+use crate::streaming::{StreamingSite, SITES};
 use crate::theme::{
     ambient_backdrop_shape, apply_shadcn_theme, bold, country_full_name, draw_animated_tv_loader,
     draw_brand_mark, draw_channel_logo_tile, draw_country_flag_badge, draw_country_flag_icon,
@@ -28,6 +31,7 @@ use crate::ui_settings::{
     render_settings_screen, render_sign_in_screen, IptvView, QualityRow, SessionView,
     SettingsAction, SettingsSection, SignInAction,
 };
+#[cfg(not(target_os = "linux"))]
 use crate::webview_drm::EmbeddedDrmWebView;
 use chrono::{Local, TimeZone, Utc};
 use eframe::egui::{self, Color32, RichText};
@@ -47,6 +51,7 @@ enum Tab {
     Iptv,
     Hd,
     Guide,
+    Streaming,
     Favourites,
     Settings,
     SignIn,
@@ -272,6 +277,10 @@ pub struct LivTveeApp {
     logos: LogoCache,
     player: NativePlayer,
     embedded_drm: EmbeddedDrmWebView,
+    /// The streaming service open on the Streaming page, in the same web view.
+    streaming_site: Option<&'static StreamingSite>,
+    /// The past programme being replayed; `None` while watching live.
+    catchup: Option<EpgProgram>,
     drm_target_rect: Option<egui::Rect>,
     /// Whether the embedded DRM page should draw the app's rounded video frame
     /// (player page) or square edges (fullscreen, mini player).
@@ -365,6 +374,7 @@ impl LivTveeApp {
                 "samsung" => Tab::Samsung,
                 "iptv" => Tab::Iptv,
                 "hd" => Tab::Hd,
+                "streaming" => Tab::Streaming,
                 "favourites" => Tab::Favourites,
                 "settings" => Tab::Settings,
                 "signin" => Tab::SignIn,
@@ -404,6 +414,8 @@ impl LivTveeApp {
             logos,
             player: NativePlayer::new(),
             embedded_drm: EmbeddedDrmWebView::new(),
+            streaming_site: None,
+            catchup: None,
             drm_target_rect: None,
             drm_target_rounded: false,
             selected_channel: None,
@@ -763,6 +775,31 @@ impl LivTveeApp {
         ui.add_space(SP_M);
     }
 
+    /// Opens a streaming service in the page, or in the default browser where that can't work.
+    fn open_streaming_site(&mut self, site: &'static StreamingSite, ctx: &egui::Context) {
+        #[cfg(target_os = "linux")]
+        let can_embed = crate::linux_drm::can_embed();
+        #[cfg(not(target_os = "linux"))]
+        let can_embed = cfg!(windows);
+        self.stop_playback();
+        if can_embed {
+            self.streaming_site = Some(site);
+            self.page_changed_at = Instant::now();
+        } else if open::that(site.url).is_ok() {
+            self.set_toast(format!("{} opened in your browser.", site.name));
+        } else {
+            self.set_toast(format!("Couldn't open {}. Go to {}", site.name, site.url));
+        }
+        ctx.request_repaint();
+    }
+
+    fn close_streaming_site(&mut self, ctx: &egui::Context) {
+        if self.streaming_site.take().is_some() {
+            self.embedded_drm.stop();
+            self.set_fullscreen(ctx, false);
+        }
+    }
+
     fn stop_playback(&mut self) {
         self.embedded_drm.stop();
         self.player.stop();
@@ -803,6 +840,7 @@ impl LivTveeApp {
             return;
         }
 
+        self.catchup = None;
         self.play_seq = self.play_seq.wrapping_add(1);
         let seq = self.play_seq;
         let same_channel =
@@ -897,10 +935,7 @@ impl LivTveeApp {
                     } else {
                         match jio.get_live_url(&ch_async.raw_id).await {
                             Ok(live) => {
-                                let prefer_dash = live.should_prefer_dash()
-                                    || (live.select_best_hls(quality).is_empty()
-                                        && !live.select_best_mpd(quality).is_empty());
-                                if prefer_dash {
+                                if live.needs_drm_player(quality) {
                                     let player_url =
                                         proxy.drm_player_url_for_channel(&ch_async, quality).await;
                                     Ok(PlaybackTarget::WidevineShaka {
@@ -932,7 +967,22 @@ impl LivTveeApp {
         });
     }
 
-    fn play_jio_catchup(&mut self, ch: Channel, prog: &EpgProgram, ctx: &egui::Context) {
+    /// Restarts what is playing (after a quality change or a retry): the same past programme in
+    /// catch-up, otherwise the live channel.
+    fn replay(&mut self, ch: Channel, force_hls: bool, open_player: bool, ctx: &egui::Context) {
+        match self.catchup.clone() {
+            Some(prog) => self.play_jio_catchup(ch, &prog, force_hls, ctx),
+            None => self.play_channel(ch, false, force_hls, open_player, ctx),
+        }
+    }
+
+    fn play_jio_catchup(
+        &mut self,
+        ch: Channel,
+        prog: &EpgProgram,
+        force_hls: bool,
+        ctx: &egui::Context,
+    ) {
         let Some(srno) = prog.srno else {
             self.play_channel(ch, false, false, true, ctx);
             return;
@@ -942,6 +992,7 @@ impl LivTveeApp {
             self.switch_tab(Tab::SignIn);
             return;
         }
+        self.catchup = Some(prog.clone());
         self.play_seq = self.play_seq.wrapping_add(1);
         let seq = self.play_seq;
         self.pending_channel = Some((seq, ch.name.clone()));
@@ -953,23 +1004,47 @@ impl LivTveeApp {
 
         let proxy = self.proxy.clone();
         let quality = self.settings.preferred_quality;
+        let jio = self.jiotv.clone();
         let raw_id = ch.raw_id.clone();
-        let begin = prog.start_ms;
-        let end = prog.end_ms;
+        let catchup = Catchup {
+            srno,
+            begin_ms: prog.start_ms,
+            end_ms: prog.end_ms,
+        };
+        let show_title = prog.title.clone();
         let title = format!("{} - {}", ch.name, prog.title);
         let tx = self.tx.clone();
         let ctx = ctx.clone();
 
         self.rt.spawn(async move {
-            let local_url = proxy
-                .hls_url_for_jio_catchup(&raw_id, srno, begin, end, quality)
-                .await;
+            // Protected programmes need the Widevine player, like protected live channels.
+            let result = jio
+                .get_catchup_url(&raw_id, srno, catchup.begin_ms, catchup.end_ms)
+                .await
+                .map(|stream| {
+                    if !force_hls && stream.needs_drm_player(quality) {
+                        PlaybackTarget::WidevineShaka {
+                            title,
+                            player_url: proxy.drm_player_url_for_jio_catchup(
+                                &raw_id,
+                                catchup,
+                                &show_title,
+                                quality,
+                            ),
+                        }
+                    } else {
+                        PlaybackTarget::NativeHls {
+                            title,
+                            local_url: proxy.hls_url_for_jio_catchup(&raw_id, catchup, quality),
+                        }
+                    }
+                });
             let _ = tx.send(UiMsg::PlaybackReady {
                 seq,
                 ch,
                 open_player_view: true,
                 was_deferring: false,
-                result: Ok(PlaybackTarget::NativeHls { title, local_url }),
+                result,
             });
             ctx.request_repaint();
         });
@@ -1548,6 +1623,7 @@ impl LivTveeApp {
                     ),
                     (Tab::Hd, "HD Channels", Icon::Sparkles, Some(hd_count)),
                     (Tab::Guide, "TV Guide", Icon::Calendar, None),
+                    (Tab::Streaming, "Streaming", Icon::Grid, None),
                     (
                         Tab::Favourites,
                         "Favourites",
@@ -1872,6 +1948,40 @@ impl LivTveeApp {
             return;
         }
 
+        if let Some(site) = self.streaming_site {
+            ui.horizontal(|ui| {
+                if draw_icon_button(ui, "Back", Icon::ChevronLeft, false, 78.0, 32.0) {
+                    self.close_streaming_site(ctx);
+                }
+                ui.add_space(6.0);
+                ui.label(RichText::new("Streaming").size(12.5).color(MUTED));
+                ui.label(RichText::new("/").size(12.5).color(DIM));
+                ui.label(
+                    RichText::new(site.name)
+                        .size(13.0)
+                        .strong()
+                        .family(semibold())
+                        .color(TEXT),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if draw_icon_button(
+                        ui,
+                        "Open in browser",
+                        Icon::ExternalLink,
+                        false,
+                        144.0,
+                        32.0,
+                    ) {
+                        let _ = open::that(site.url);
+                    }
+                    if draw_icon_button(ui, "Restart", Icon::Refresh, false, 92.0, 32.0) {
+                        self.embedded_drm.stop();
+                    }
+                });
+            });
+            return;
+        }
+
         let (title, subtitle) = match self.active_tab {
             Tab::Home => (
                 "Discover",
@@ -1894,6 +2004,10 @@ impl LivTveeApp {
                 "High-definition streams across all providers",
             ),
             Tab::Guide => ("TV Guide", "Live & upcoming program schedule"),
+            Tab::Streaming => (
+                "Streaming",
+                "Services you subscribe to, on their own websites",
+            ),
             Tab::Favourites => ("Favourites", "Your pinned and starred channels"),
             Tab::Settings => ("Settings", "Account, playback and library"),
             Tab::SignIn => ("Sign in", "JioTV account"),
@@ -2084,7 +2198,7 @@ impl LivTveeApp {
             let _ = self.store.save_settings(&self.settings);
             if let Some(ch) = self.selected_channel.clone() {
                 if !self.player.current_title.is_empty() {
-                    self.play_channel(ch, false, false, self.player_open, ctx);
+                    self.replay(ch, false, self.player_open, ctx);
                 }
             }
         }
@@ -3687,6 +3801,71 @@ impl LivTveeApp {
     }
 
     // ---- Favourites Grid ----
+    /// The list of streaming services, or the open one's website.
+    fn render_streaming(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        if let Some(site) = self.streaming_site {
+            let area = ui.available_rect_before_wrap();
+            if !self.search_open {
+                self.drm_target_rect = Some(area);
+            }
+            draw_animated_tv_loader(ui.painter(), area.center(), ctx, site.name, None);
+            return;
+        }
+
+        ui.label(
+            RichText::new(
+                "Watch with your own subscription. You sign in on the service's own page, \
+                 and livTvee doesn't read your password.",
+            )
+            .size(FS_BODY)
+            .color(MUTED),
+        );
+        ui.add_space(SP_L);
+        for site in SITES {
+            let (rect, resp) = ui.allocate_exact_size(
+                egui::vec2(ui.available_width().min(720.0), 76.0),
+                egui::Sense::click(),
+            );
+            resp.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Button, true, site.name)
+            });
+            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+            let rect = press_rect(ctx, &resp, rect);
+            let lit = resp.hovered() || resp.has_focus();
+            let p = ui.painter();
+            p.rect_filled(rect, R_L, if lit { SURFACE_BRIGHT } else { SURFACE });
+            let badge = egui::pos2(rect.left() + 38.0, rect.center().y);
+            p.circle_filled(badge, 20.0, with_alpha(ACCENT, 0.16));
+            draw_icon_at(p, badge, 16.0, Icon::Play, TEXT);
+            let x = badge.x + 20.0 + SP_L;
+            p.text(
+                egui::pos2(x, rect.center().y - 1.0),
+                egui::Align2::LEFT_BOTTOM,
+                site.name,
+                egui::FontId::new(FS_BODY + 1.5, semibold()),
+                TEXT,
+            );
+            p.text(
+                egui::pos2(x, rect.center().y + 3.0),
+                egui::Align2::LEFT_TOP,
+                site.about,
+                egui::FontId::proportional(FS_SMALL),
+                MUTED,
+            );
+            draw_icon_at(
+                p,
+                egui::pos2(rect.right() - 26.0, rect.center().y),
+                14.0,
+                Icon::ChevronRight,
+                MUTED,
+            );
+            if resp.clicked() {
+                self.open_streaming_site(site, ctx);
+            }
+            ui.add_space(SP_S);
+        }
+    }
+
     fn render_favourites(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let map = self.all_channels_map();
         let favs: Vec<Channel> = self
@@ -3926,7 +4105,13 @@ impl LivTveeApp {
                 c - egui::vec2(0.0, 24.0),
                 Icon::Lock,
                 &format!("{} is a protected channel", ch.name),
-                "It is playing in a separate DRM player window.",
+                if cfg!(windows) || !self.settings.prefer_webview_for_drm {
+                    "It is playing in a separate DRM player window."
+                } else {
+                    self.embedded_drm
+                        .last_error()
+                        .unwrap_or("It can't play inside livTvee right now.")
+                },
             );
             let btns =
                 egui::Rect::from_center_size(c + egui::vec2(0.0, 58.0), egui::vec2(312.0, 36.0));
@@ -3947,7 +4132,7 @@ impl LivTveeApp {
                 let _ = open::that(&self.player.current_url);
             }
             if draw_icon_button(&mut bui, "Reload", Icon::Refresh, false, 144.0, 36.0) {
-                self.play_channel(ch.clone(), false, true, true, ctx);
+                self.replay(ch.clone(), false, true, ctx);
             }
         } else {
             self.render_native_video_surface(ui, ctx, ch, vid_rect, 13.0);
@@ -5001,6 +5186,16 @@ impl LivTveeApp {
     // ---- Edge-to-Edge Fullscreen Player ----
     fn render_fullscreen_player(&mut self, ctx: &egui::Context) {
         self.video_corner = 0.0;
+        if self.streaming_site.is_some() {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE.fill(Color32::BLACK))
+                .show(ctx, |ui| {
+                    if !self.search_open {
+                        self.drm_target_rect = Some(ui.max_rect());
+                    }
+                });
+            return;
+        }
         let Some(ch) = self.selected_channel.clone() else {
             self.set_fullscreen(ctx, false);
             return;
@@ -5057,9 +5252,19 @@ impl LivTveeApp {
                                     );
                                     ui.add_space(4.0);
                                     ui.label(
-                                        RichText::new("Playing in external DRM window.")
-                                            .size(13.0)
-                                            .color(MUTED),
+                                        RichText::new(
+                                            if cfg!(windows)
+                                                || !self.settings.prefer_webview_for_drm
+                                            {
+                                                "Playing in external DRM window."
+                                            } else {
+                                                self.embedded_drm
+                                                    .last_error()
+                                                    .unwrap_or("It can't play here right now.")
+                                            },
+                                        )
+                                        .size(13.0)
+                                        .color(MUTED),
                                     );
                                     ui.add_space(16.0);
                                     ui.horizontal(|ui| {
@@ -5081,7 +5286,7 @@ impl LivTveeApp {
                                             118.0,
                                             36.0,
                                         ) {
-                                            self.play_channel(ch.clone(), false, true, true, ctx);
+                                            self.replay(ch.clone(), false, true, ctx);
                                         }
                                     });
                                 });
@@ -5256,6 +5461,8 @@ impl LivTveeApp {
         cmds.extend(self.proxy.take_commands());
         for cmd in cmds {
             match cmd.as_str() {
+                #[cfg(target_os = "linux")]
+                "page-ready" => self.embedded_drm.mark_page_ready(),
                 "back" => {
                     self.set_fullscreen(ctx, false);
                     self.player_open = false;
@@ -5269,6 +5476,9 @@ impl LivTveeApp {
                 }
                 "fullscreen" => {
                     self.toggle_fullscreen(ctx);
+                }
+                "fullscreen-on" if self.streaming_site.is_some() => {
+                    self.set_fullscreen(ctx, true);
                 }
                 "unfullscreen" => {
                     self.set_fullscreen(ctx, false);
@@ -5313,7 +5523,7 @@ impl LivTveeApp {
                 "quality:auto" => self.set_preferred_quality(Quality::Auto, ctx),
                 "try_hls" => {
                     if let Some(ch) = self.selected_channel.clone() {
-                        self.play_channel(ch, false, true, true, ctx);
+                        self.replay(ch, true, true, ctx);
                     }
                 }
                 "guide" => {
@@ -5329,7 +5539,9 @@ impl LivTveeApp {
     }
 
     fn sync_embedded_drm(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
-        let target = if self.player.is_drm_external && self.settings.prefer_webview_for_drm {
+        let target = if let Some(site) = self.streaming_site {
+            self.drm_target_rect.map(|r| (r, site.url))
+        } else if self.player.is_drm_external && self.settings.prefer_webview_for_drm {
             self.drm_target_rect
                 .map(|r| (r, self.player.current_url.as_str()))
         } else {
@@ -5339,12 +5551,20 @@ impl LivTveeApp {
             .embedded_drm
             .sync(frame, target, self.drm_target_rounded, ctx)
         {
-            let url = self.player.current_url.clone();
-            let title = self.player.current_title.clone();
-            if self.player.launch_drm_webview(&url, &title).is_err() {
-                let _ = open::that(&url);
+            // Only WebView2 has Widevine: a separate window elsewhere couldn't play it either.
+            if self.streaming_site.is_some() {
+                self.close_streaming_site(ctx);
+                self.set_toast(e);
+            } else if cfg!(windows) {
+                let url = self.player.current_url.clone();
+                let title = self.player.current_title.clone();
+                if self.player.launch_drm_webview(&url, &title).is_err() {
+                    let _ = open::that(&url);
+                }
+                self.set_toast(format!("{e} — opened external DRM window."));
+            } else {
+                self.set_toast(e);
             }
-            self.set_toast(format!("{e} — opened external DRM window."));
         }
     }
 
@@ -5845,7 +6065,14 @@ impl eframe::App for LivTveeApp {
         }
         self.handle_messages(ctx);
         self.poll_jio_session(ctx);
-        self.handle_global_shortcuts(ctx);
+        // A site would keep playing out of sight, so leaving its page closes it.
+        if self.active_tab != Tab::Streaming || self.player_open {
+            self.close_streaming_site(ctx);
+        }
+        // Typing meant for a site must never change the channel.
+        if self.streaming_site.is_none() {
+            self.handle_global_shortcuts(ctx);
+        }
         self.tick_channel_digits(ctx);
         if let (Some(ch), PlayerStatus::Error(_)) =
             (self.selected_channel.clone(), self.player.status())
@@ -5972,6 +6199,7 @@ impl eframe::App for LivTveeApp {
                     Tab::JioTv | Tab::Samsung | Tab::Hd | Tab::Iptv => {
                         self.render_channels_split(ui, ctx)
                     }
+                    Tab::Streaming => self.render_streaming(ui, ctx),
                     Tab::Favourites => self.render_favourites(ui, ctx),
                     Tab::Guide => {
                         self.guide.reminders = self
@@ -5998,7 +6226,7 @@ impl eframe::App for LivTveeApp {
                                 self.play_channel(ch, false, false, true, ctx);
                             }
                             GuideAction::WatchCatchup(ch, prog) => {
-                                self.play_jio_catchup(ch, &prog, ctx);
+                                self.play_jio_catchup(ch, &prog, false, ctx);
                             }
                             GuideAction::ToggleReminder(ch, prog) => {
                                 self.toggle_reminder(&ch, &prog)
@@ -6283,6 +6511,7 @@ impl LivTveeApp {
             Tab::Iptv => "Free IPTV",
             Tab::Hd => "HD Channels",
             Tab::Guide => "TV Guide",
+            Tab::Streaming => self.streaming_site.map_or("Streaming", |s| s.name),
             Tab::Favourites => "Favourites",
             Tab::Settings => "Settings",
             Tab::SignIn => "Sign In",
