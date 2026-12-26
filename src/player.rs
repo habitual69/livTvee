@@ -132,7 +132,7 @@ impl NativePlayer {
             paused: Arc::new(AtomicBool::new(false)),
             muted: Arc::new(AtomicBool::new(false)),
             rebuffering: Arc::new(AtomicBool::new(false)),
-            volume_bits: Arc::new(AtomicU32::new(0.85_f32.to_bits())),
+            volume_bits: Arc::new(AtomicU32::new(crate::models::DEFAULT_VOLUME.to_bits())),
             latest_frame: Arc::new(Mutex::new(None)),
             status: Arc::new(Mutex::new(PlayerStatus::Idle)),
             texture: None,

@@ -16,6 +16,11 @@ All notable changes to livTvee are recorded here. The format follows
 - Streaming page: open the SonyLIV, ZEE5 and JioHotstar websites inside livTvee on Windows and
   Linux, and sign in there with your own subscription. On macOS they open in your browser.
 
+### Changed
+
+- The volume starts at 50% instead of 85%, or 100% on protected channels. Protected channels now
+  remember the volume you set.
+
 ### Fixed
 
 - Catch-up no longer switches to the live channel when its link expires, or when you change the

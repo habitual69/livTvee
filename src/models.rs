@@ -180,8 +180,11 @@ pub struct Reminder {
     pub start_ms: i64,
 }
 
+/// Volume before the user has changed it (0.0–1.0).
+pub const DEFAULT_VOLUME: f32 = 0.5;
+
 fn default_volume() -> f32 {
-    0.85
+    DEFAULT_VOLUME
 }
 
 fn default_true() -> bool {

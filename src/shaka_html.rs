@@ -65,9 +65,27 @@ pub struct DrmOverlayMeta {
     pub is_catchup: bool,
 }
 
+/// Starts a player page at the volume last used in one, or the default. It is kept in a cookie
+/// because the app's port, and with it the page's local storage, changes at every launch.
+fn volume_js() -> String {
+    format!(
+        r#"function savedVolume() {{
+      const m = document.cookie.match(/(?:^|; )livtvee_volume=([0-9.]+)/);
+      const v = m ? parseFloat(m[1]) : NaN;
+      return v >= 0 && v <= 1 ? v : {default};
+    }}
+    video.volume = savedVolume();
+    video.addEventListener("volumechange", () => {{
+      document.cookie = "livtvee_volume=" + video.volume.toFixed(2) + "; path=/; max-age=31536000; SameSite=Strict";
+    }});"#,
+        default = crate::models::DEFAULT_VOLUME
+    )
+}
+
 pub fn render_hls_player_html(title: &str, hls_url: &str) -> String {
     let esc_title = html_escape(title);
     let url_js = js_escape(hls_url);
+    let volume_js = volume_js();
     let audio_js = AUDIO_LANG_JS;
     format!(
         r#"<!DOCTYPE html>
@@ -195,6 +213,7 @@ pub fn render_hls_player_html(title: &str, hls_url: &str) -> String {
       else if (e.key === "f" || e.key === "F" || e.key === "F11") {{ e.preventDefault(); sendCmd("fullscreen"); }}
     }});
     const video = document.getElementById("video");
+    {volume_js}
     if (video) {{
       video.addEventListener("click", (e) => {{
         if (window.innerWidth <= 520 && e.clientY < window.innerHeight - 48) {{
@@ -273,6 +292,7 @@ pub fn render_drm_player_html(
     fallback_hls_player_url: Option<&str>,
 ) -> String {
     let esc_ch_name = html_escape(&meta.channel_name);
+    let volume_js = volume_js();
     let show_heading = if meta.show_title.is_empty() {
         &meta.channel_name
     } else {
@@ -890,7 +910,7 @@ pub fn render_drm_player_html(
             <button class="btn icon-only" data-act="mute" id="btn-mute" title="Mute">
               <svg id="mute-icon" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
             </button>
-            <input id="vol-slider" type="range" min="0" max="1" step="0.02" value="0.85" />
+            <input id="vol-slider" type="range" min="0" max="1" step="0.02" />
           </div>
         </div>
 
@@ -1029,7 +1049,11 @@ pub fn render_drm_player_html(
       else if (act === "fit") toggleFit();
     }});
     const volSlider = document.getElementById("vol-slider");
-    if (volSlider) volSlider.addEventListener("input", (e) => setVol(e.target.value));
+    {volume_js}
+    if (volSlider) {{
+      volSlider.value = video.volume;
+      volSlider.addEventListener("input", (e) => setVol(e.target.value));
+    }}
     const retryBtn = document.getElementById("retry-drm-btn");
     if (retryBtn) retryBtn.addEventListener("click", () => window.location.reload());
 
@@ -1586,6 +1610,8 @@ mod tests {
         assert!(hls_html.contains("id=\"audio-select\""));
         assert!(hls_html.contains("AUDIO_TRACKS_UPDATED"));
         assert!(hls_html.contains("formatAudioName"));
+        assert!(hls_html.contains("video.volume = savedVolume();"));
+        assert!(hls_html.contains("v <= 1 ? v : 0.5;"));
 
         let drm_html = render_drm_player_html(
             &DrmOverlayMeta {
@@ -1599,6 +1625,7 @@ mod tests {
             "http://127.0.0.1:8080/dashtime",
             None,
         );
+        assert!(drm_html.contains("video.volume = savedVolume();"));
         assert!(drm_html.contains(">LIVE<"));
         let replay_html = render_drm_player_html(
             &DrmOverlayMeta {
