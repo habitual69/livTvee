@@ -134,8 +134,10 @@ fun PlayerScreen(vm: AppViewModel) {
                 when (e.key.nativeKeyCode) {
                     AndroidKey.KEYCODE_CHANNEL_UP -> { vm.zap(1); true }
                     AndroidKey.KEYCODE_CHANNEL_DOWN -> { vm.zap(-1); true }
-                    AndroidKey.KEYCODE_DPAD_UP -> if (!hud) { vm.zap(1); true } else false
-                    AndroidKey.KEYCODE_DPAD_DOWN -> if (!hud) { vm.zap(-1); true } else false
+                    // Up and Down change channel whether or not the controls show: the controls are
+                    // one row, moved through with Left and Right.
+                    AndroidKey.KEYCODE_DPAD_UP -> { vm.zap(1); true }
+                    AndroidKey.KEYCODE_DPAD_DOWN -> { vm.zap(-1); true }
                     AndroidKey.KEYCODE_DPAD_CENTER, AndroidKey.KEYCODE_ENTER, AndroidKey.KEYCODE_DPAD_LEFT,
                     AndroidKey.KEYCODE_DPAD_RIGHT, AndroidKey.KEYCODE_INFO, AndroidKey.KEYCODE_MENU,
                     -> if (!hud) { hud = true; true } else false
@@ -335,6 +337,11 @@ private fun Hud(
                 }
                 Button(onClick = onSleep, colors = hudButtonColors()) { Text(sleepLabel) }
             }
+            Text(
+                "Up or Down: change channel  ·  Left or Right: controls  ·  Back: hide",
+                style = MaterialTheme.typography.bodySmall,
+                color = Tok.Dim,
+            )
         }
     }
 }
