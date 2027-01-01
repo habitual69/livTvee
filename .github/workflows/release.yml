@@ -245,6 +245,20 @@ jobs:
           path: dist
           merge-multiple: true
 
+      # Fixed-name copies (livtvee-windows-x64.zip…), so the website can link to
+      # releases/latest/download/<name> and always get the newest release.
+      - name: Latest-release copies
+        shell: bash
+        working-directory: dist
+        run: |
+          for f in livtvee-"$GITHUB_REF_NAME"-*; do
+            case "$f" in *.sha256) continue ;; esac
+            fixed="livtvee-${f#livtvee-"$GITHUB_REF_NAME"-}"
+            cp "$f" "$fixed"
+            sha256sum "$fixed" > "$fixed.sha256"
+          done
+          ls -l
+
       - uses: softprops/action-gh-release@v2
         with:
           draft: true
