@@ -1,5 +1,6 @@
 package dev.livtvee.tv.playback
 
+import android.app.ActivityManager
 import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -11,7 +12,13 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.dash.DashMediaSource
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
@@ -20,6 +27,7 @@ import androidx.media3.exoplayer.drm.FrameworkMediaDrm
 import androidx.media3.exoplayer.drm.MediaDrmCallback
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import dev.livtvee.tv.core.Channel
+import dev.livtvee.tv.core.DebugLog
 import dev.livtvee.tv.core.Http
 import dev.livtvee.tv.core.Provider
 import dev.livtvee.tv.core.Quality
@@ -27,6 +35,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.Interceptor
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.net.CookieHandler
+import java.net.CookieManager
 
 /**
  * Owns the one ExoPlayer. Media3 does what the desktop app's local proxy does: request headers
@@ -49,10 +59,26 @@ class PlayerHost(context: Context) {
         val captionsOn: Boolean = false,
     )
 
+    /** Only JioTV errors go to the debug log: a playlist's stream addresses can hold its password. */
+    private var isJio = false
+
+    /** The channel playing, so an error can say what it means for that source. */
+    private var channel: Channel? = null
+
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
-    val player: ExoPlayer = ExoPlayer.Builder(context)
+    // Decoder fallback and a short start-up buffer, as the JioTV player uses. The buffer is also
+    // capped in bytes: Media3's default allows ~130 MB of video, more than a low-memory TV's whole
+    // app heap (a TCL set with a 128 MB limit ran out of memory on an HD Widevine channel).
+    val player: ExoPlayer = ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
+        .setLoadControl(
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(15_000, 50_000, 1_000, 2_000)
+                .setTargetBufferBytes(bufferBytes(context))
+                .setPrioritizeTimeOverSizeThresholds(false)
+                .build(),
+        )
         // Assume a fast connection at first, so Auto opens on the best variant (as the desktop
         // does) instead of climbing up from a low one; it adapts to the real speed after that.
         .setBandwidthMeter(DefaultBandwidthMeter.Builder(context).setInitialBitrateEstimate(INITIAL_BITRATE).build())
@@ -66,13 +92,14 @@ class PlayerHost(context: Context) {
             override fun onTracksChanged(tracks: Tracks) = publish()
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) = publish()
             override fun onPlayerError(error: PlaybackException) {
+                if (isJio) DebugLog.add("player ${error.errorCodeName}${details(error)}")
                 if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
                     // Fell behind the live edge (slow network): jump back to live.
                     seekToDefaultPosition()
                     prepare()
                     return
                 }
-                _state.value = _state.value.copy(status = Status.Error, error = describe(error))
+                _state.value = _state.value.copy(status = Status.Error, error = describe(error, channel))
             }
         })
     }
@@ -98,6 +125,8 @@ class PlayerHost(context: Context) {
 
     /** Starts [channel]. [extraHeaders] are provider headers (Samsung's catalogue headers). */
     fun play(channel: Channel, quality: Quality, extraHeaders: Map<String, String> = emptyMap(), resolvedUrl: String? = null) {
+        isJio = false
+        this.channel = channel
         val headers = LinkedHashMap<String, String>()
         headers.putAll(extraHeaders)
         channel.httpHeaders.forEach { headers[it.name] = it.value }
@@ -124,6 +153,7 @@ class PlayerHost(context: Context) {
         _state.value = State(status = Status.Buffering)
         player.stop()
         applyQuality(quality)
+        preferAudio(null)
         player.setMediaSource(factory.createMediaSource(item))
         player.prepare()
         player.play()
@@ -134,6 +164,8 @@ class PlayerHost(context: Context) {
      * and [drm] fetches licences for protected (DASH) channels.
      */
     fun playJio(channel: Channel, url: String, dash: Boolean, interceptor: Interceptor, drm: MediaDrmCallback?, quality: Quality) {
+        isJio = true
+        this.channel = channel
         val client = Http.client.newBuilder().addInterceptor(interceptor).build()
         val dataSource = OkHttpDataSource.Factory(client)
         val factory = DefaultMediaSourceFactory(dataSource)
@@ -152,9 +184,65 @@ class PlayerHost(context: Context) {
         _state.value = State(status = Status.Buffering)
         player.stop()
         applyQuality(quality)
+        preferAudio(null)
         player.setMediaSource(factory.createMediaSource(item))
         player.prepare()
         player.play()
+    }
+
+    /**
+     * Starts a JioTV stream the way the player SDK does (see `JioSdk`): the system
+     * HTTP stack with [headers] on every manifest, segment and licence request, a cookie manager
+     * that replays the CDN's cookies, and the Widevine licence asked from [license] directly.
+     */
+    fun playJioSdk(
+        channel: Channel,
+        url: String,
+        dash: Boolean,
+        license: String,
+        headers: Map<String, String>,
+        userAgent: String,
+        language: String?,
+        quality: Quality,
+    ) {
+        isJio = true
+        this.channel = channel
+        if (CookieHandler.getDefault() == null) CookieHandler.setDefault(CookieManager())
+        val ds = DefaultHttpDataSource.Factory()
+            .setUserAgent(userAgent)
+            .setAllowCrossProtocolRedirects(true)
+            .setDefaultRequestProperties(headers)
+        val source = if (dash) {
+            DashMediaSource.Factory(ds).createMediaSource(
+                MediaItem.Builder().setUri(url).setMediaId(channel.id).setMimeType(MimeTypes.APPLICATION_MPD)
+                    .apply {
+                        if (license.isNotEmpty()) {
+                            setDrmConfiguration(
+                                MediaItem.DrmConfiguration.Builder(C.WIDEVINE_UUID).setLicenseUri(license)
+                                    .setMultiSession(true).setLicenseRequestHeaders(headers).build(),
+                            )
+                        }
+                    }.build(),
+            )
+        } else {
+            HlsMediaSource.Factory(ds).setPlaylistParserFactory(NoIFramePlaylistParserFactory())
+                .setAllowChunklessPreparation(true)
+                .createMediaSource(MediaItem.Builder().setUri(url).setMediaId(channel.id).build())
+        }
+        _state.value = State(status = Status.Buffering)
+        player.stop()
+        applyQuality(quality)
+        preferAudio(language)
+        player.setMediaSource(source)
+        player.prepare()
+        player.play()
+    }
+
+    /** Prefers the channel's own audio language when a stream carries several; null: no preference. */
+    private fun preferAudio(language: String?) {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setPreferredAudioLanguages(*listOfNotNull(language).toTypedArray())
+            .build()
     }
 
     /** Shows [message] in the player, for a stream that couldn't be started at all. */
@@ -260,6 +348,14 @@ class PlayerHost(context: Context) {
     companion object {
         private const val INITIAL_BITRATE = 25_000_000L
 
+        /** A quarter of the app's heap for buffered media, between 16 and 64 MB. */
+        fun bufferBytes(context: Context): Int {
+            val heapMb = (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).memoryClass
+            return bufferBytesFor(heapMb)
+        }
+
+        fun bufferBytesFor(heapMb: Int): Int = (heapMb / 4).coerceIn(16, 64) * 1024 * 1024
+
         /** The desktop app's routing (`play_channel` in ui.rs), as MIME hints for Media3. */
         fun mimeTypeFor(ch: Channel, resolvedUrl: String? = null): String? {
             val path = (resolvedUrl ?: ch.streamUrl).substringBefore('?').lowercase()
@@ -275,16 +371,43 @@ class PlayerHost(context: Context) {
             }
         }
 
-        fun describe(e: PlaybackException): String = when (e.errorCode) {
+        /** The causes of [e] and the address that failed, for the debug log. */
+        private fun details(e: PlaybackException): String =
+            generateSequence(e.cause) { it.cause }.take(5).joinToString("") { c ->
+                val http = c as? HttpDataSource.InvalidResponseCodeException
+                " <- ${c.javaClass.simpleName}: " +
+                    (http?.let { "${it.responseCode} ${it.dataSpec.uri}" } ?: c.message.orEmpty().take(160))
+            }
+
+        /** " (error 403)" when a server's refusal caused [e], else nothing. */
+        private fun httpStatus(e: PlaybackException): String =
+            generateSequence<Throwable>(e) { it.cause }.take(8)
+                .firstNotNullOfOrNull { (it as? HttpDataSource.InvalidResponseCodeException)?.responseCode }
+                ?.let { " (error $it)" }.orEmpty()
+
+        /**
+         * What to show for [e] on [ch]. Samsung TV+ refuses its protected channels (403) outside the
+         * country they are for, so that is said plainly instead of blaming the TV.
+         */
+        fun describe(e: PlaybackException, ch: Channel? = null): String {
+            val status = generateSequence<Throwable>(e) { it.cause }.take(8)
+                .firstNotNullOfOrNull { (it as? HttpDataSource.InvalidResponseCodeException)?.responseCode }
+            if (ch?.provider == Provider.SamsungTvPlus && (status == 403 || status == 451)) {
+                return "Geo-restricted: this channel can only be watched in its own region."
+            }
+            return describeCode(e)
+        }
+
+        private fun describeCode(e: PlaybackException): String = when (e.errorCode) {
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
             -> "The stream can't be reached. Check the internet connection."
-            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "The channel's server refused the stream."
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "The channel's server refused the stream${httpStatus(e)}."
             PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "This channel is off the air right now."
             PlaybackException.ERROR_CODE_DRM_LICENSE_ACQUISITION_FAILED,
             PlaybackException.ERROR_CODE_DRM_PROVISIONING_FAILED,
             PlaybackException.ERROR_CODE_DRM_DISALLOWED_OPERATION,
-            -> "This protected channel can't play on this device."
+            -> "This protected channel can't play on this device${httpStatus(e)}."
             PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
             PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
             -> "This TV can't decode this channel's video."

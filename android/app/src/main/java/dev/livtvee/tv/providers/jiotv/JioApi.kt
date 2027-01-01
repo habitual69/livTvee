@@ -2,6 +2,7 @@ package dev.livtvee.tv.providers.jiotv
 
 import dev.livtvee.tv.core.AppJson
 import dev.livtvee.tv.core.Channel
+import dev.livtvee.tv.core.DebugLog
 import dev.livtvee.tv.core.EpgProgram
 import dev.livtvee.tv.core.JioCredentials
 import dev.livtvee.tv.core.Provider
@@ -75,7 +76,7 @@ data class JioLiveResult(
     }
 
     /**
-     * Vistaar's `parsePlay` check: DRM streams, and `/Fallback/` or non-`/bpk-tv/` HLS paths when
+     * The player SDK's play-reply check: DRM streams, and `/Fallback/` or non-`/bpk-tv/` HLS paths when
      * a DASH/Widevine MPD exists.
      */
     fun shouldPreferDash(): Boolean {
@@ -253,6 +254,7 @@ class JioApi(private val auth: JioAuth) {
                 return Result.failure(JioException(SESSION_ENDED_MSG))
             }
         }
+        DebugLog.add("geturl v1.1 mobile ch=$rawChannelId -> ${resp.code}${jioCode(resp)}")
         if (!resp.ok) return Result.failure(JioException(formatPlaybackApiError(resp.code, resp.body)))
         val v = runCatching { JioJson.parse(resp.body) }.getOrNull()
             ?: return Result.failure(JioException("JioTV sent an unreadable playback reply."))

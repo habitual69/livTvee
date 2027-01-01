@@ -62,6 +62,7 @@ import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Surface
 import androidx.compose.ui.window.Dialog
+import dev.livtvee.tv.core.Provider
 import dev.livtvee.tv.ui.components.ChannelArt
 import dev.livtvee.tv.app.AppViewModel
 import dev.livtvee.tv.core.Channel
@@ -208,7 +209,11 @@ fun PlayerScreen(vm: AppViewModel) {
     }
 }
 
-private fun AppViewModel.retryOrNothing() = player.retry()
+/** A JioTV stream link expires, so that is asked for again; others just reload. */
+private fun AppViewModel.retryOrNothing() {
+    val ch = current.value
+    if (ch?.provider == Provider.JioTv) play(ch) else player.retry()
+}
 
 /** "Sleep: Off", then the minutes left once a timer runs. */
 private fun sleepLabel(sleep: AppViewModel.Sleep, at: Long?): String {

@@ -41,7 +41,11 @@ data class Channel(
     val streamUrl: String = "",
     val licenseUrl: String? = null,
     val requiresSubscription: Boolean = false,
+    /** JioTV refused this channel for the signed-in plan the last time it was played. */
+    val notInPlan: Boolean = false,
     val isCatchupAvailable: Boolean = false,
+    /** Spoken languages (names such as "Hindi"), where the source says; JioTV uses [regionOrLang]. */
+    val languages: List<String> = emptyList(),
     /** Extra request headers the stream needs (Referer, User-Agent). */
     val httpHeaders: List<Header> = emptyList(),
 )
@@ -109,6 +113,14 @@ data class AppSettings(
     val updateChecks: Boolean = true,
     /** When the last automatic update check ran (epoch ms). */
     val lastUpdateCheckMs: Long = 0,
+    /** JioTV channel ids the signed-in plan doesn't include (learnt on playing; cleared on sign-in). */
+    val jioNotInPlan: List<String> = emptyList(),
+    /** The first-run questions (languages, then genres) have been answered or skipped. */
+    val prefsDone: Boolean = false,
+    /** JioTV languages to list (names, as in `Channel.regionOrLang`). Empty = every language. */
+    val languages: List<String> = emptyList(),
+    /** Favourite genres ([Genres.all] names), most important first: Home shows their rows first. */
+    val genres: List<String> = emptyList(),
 ) {
     companion object {
         const val MAX_RECENT = 24
@@ -127,6 +139,8 @@ data class JioCredentials(
     val deviceId: String = "",
     val lastTokenRefreshTs: Long = 0,
     val lastSsoRefreshTs: Long = 0,
+    /** Which JioTV sign-in gave these tokens: 2 is the JioTV app's own, less is the older one. */
+    val signInV: Int = 0,
 ) {
     val isLoggedIn: Boolean
         get() = accessToken.isNotEmpty() && ssoToken.isNotEmpty() && crm.isNotEmpty()

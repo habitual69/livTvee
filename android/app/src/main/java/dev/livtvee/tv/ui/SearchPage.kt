@@ -30,6 +30,8 @@ import dev.livtvee.tv.ui.components.TextInput
 import dev.livtvee.tv.ui.components.tryFocus
 import dev.livtvee.tv.ui.theme.Tok
 import java.util.Locale
+import dev.livtvee.tv.core.Provider
+import dev.livtvee.tv.core.Channel
 
 /** Search by channel name or by what's on now; type with the TV keyboard or speak. */
 @Composable
@@ -55,7 +57,12 @@ fun SearchPage(vm: AppViewModel) {
             val byShow = sources.all.filter { ch ->
                 epg[ch.id]?.firstOrNull { it.isLiveAt(now) }?.title?.lowercase(Locale.ROOT)?.contains(q) == true
             }
-            (byName.sortedBy { !it.name.lowercase(Locale.ROOT).startsWith(q) } + byShow).distinctBy { it.id }.take(200)
+            // Names that start with the query first, then channels that play here: Samsung TV+
+            // channels from other countries are refused outside them, so they go last.
+            val home = vm.homeCountry
+            val foreign = { ch: Channel -> ch.provider == Provider.SamsungTvPlus && !ch.regionOrLang.equals(home, ignoreCase = true) }
+            (byName.sortedWith(compareBy({ foreign(it) }, { !it.name.lowercase(Locale.ROOT).startsWith(q) })) + byShow)
+                .distinctBy { it.id }.take(200)
         }
     }
 

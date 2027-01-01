@@ -101,6 +101,7 @@ import dev.livtvee.tv.ui.components.AppButton
 import dev.livtvee.tv.ui.components.TextFocus
 import dev.livtvee.tv.ui.components.tryFocus
 import dev.livtvee.tv.ui.player.PlayerScreen
+import dev.livtvee.tv.ui.PreferencesScreen
 import dev.livtvee.tv.ui.theme.LivTveeTheme
 import dev.livtvee.tv.ui.theme.Tok
 import dev.livtvee.tv.ui.theme.motionMs
@@ -147,6 +148,7 @@ private fun App(vm: AppViewModel) {
     val notice by vm.notice.collectAsStateWithLifecycle()
     val digits by vm.digits.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val prefsOpen by vm.prefsOpen.collectAsStateWithLifecycle()
 
     // Ask for notifications when the first reminder is set (Android 13+), so reminders
     // still arrive while the app is closed.
@@ -170,8 +172,12 @@ private fun App(vm: AppViewModel) {
     ) {
         // The browsing screen stays alive under the player, so closing the player returns to the
         // same page, scroll position, filters and focused card.
-        Shell(vm, page, playerOpen)
-        if (playerOpen) PlayerScreen(vm)
+        if (prefsOpen) {
+            PreferencesScreen(vm)
+        } else {
+            Shell(vm, page, playerOpen)
+            if (playerOpen) PlayerScreen(vm)
+        }
 
         if (digits.isNotEmpty()) {
             Text(

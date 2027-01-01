@@ -1,5 +1,6 @@
 package dev.livtvee.tv.ui
 
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,8 +16,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -39,6 +44,9 @@ import androidx.tv.material3.Text
 import dev.livtvee.tv.BuildConfig
 import dev.livtvee.tv.R
 import dev.livtvee.tv.app.AppViewModel
+import dev.livtvee.tv.core.DebugLog
+import dev.livtvee.tv.core.LogServer
+import dev.livtvee.tv.core.LogUpload
 import dev.livtvee.tv.core.Quality
 import dev.livtvee.tv.ui.components.AppButton
 import dev.livtvee.tv.ui.components.AutoFocus
@@ -51,13 +59,14 @@ import dev.livtvee.tv.ui.theme.Tok
 import java.text.DateFormat
 import java.util.Date
 
-private enum class SettingsDialog { Countries, AddPlaylist, AddGuide }
+private enum class SettingsDialog { Countries, AddPlaylist, AddGuide, SendLog }
 
 @Composable
 fun SettingsPage(vm: AppViewModel) {
     val s by vm.settings.collectAsStateWithLifecycle()
     val sources by vm.sources.collectAsStateWithLifecycle()
     val update by vm.update.collectAsStateWithLifecycle()
+    val logUpload by vm.logUpload.collectAsStateWithLifecycle()
     var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
     val first = remember { FocusRequester() }
     AutoFocus(first)
@@ -98,6 +107,38 @@ fun SettingsPage(vm: AppViewModel) {
             } else {
                 SettingRow("Sign in to JioTV", { vm.open(AppViewModel.Page.JioTv) }, Modifier.focusRequester(first), detail = "Use your Jio mobile number and a code sent by SMS.")
             }
+        }
+        if (BuildConfig.DEBUG) {
+            item {
+                SettingRow(
+                    "Send log",
+                    { dialog = SettingsDialog.SendLog },
+                    detail = "Test build only. Shows what happened when a JioTV channel didn't play, without your number or sign-in.",
+                )
+            }
+        }
+        if (LogUpload.ready) {
+            item {
+                SwitchRow(
+                    "Send the log automatically",
+                    logUpload,
+                    vm::setLogUpload,
+                    detail = "Test build only. Reports the JioTV channels you play and their errors to the developer.",
+                )
+            }
+        }
+        item { Section("Home") }
+        item {
+            SettingRow(
+                "Languages, regions and genres",
+                vm::openPreferences,
+                detail = "Which languages JioTV and free channels are listed in, which Samsung TV+ regions are shown, and which rows Home shows first.",
+                value = when {
+                    s.languages.isEmpty() -> "All languages"
+                    s.languages.size <= 2 -> s.languages.joinToString(", ")
+                    else -> "${s.languages.size} languages"
+                },
+            )
         }
         item { Section("Playback") }
         item {
@@ -237,6 +278,7 @@ fun SettingsPage(vm: AppViewModel) {
             onAdd = { _, url -> vm.updateIptv { it.copy(iptvGuideUrls = (it.iptvGuideUrls + url.trim()).distinct()) } },
             onDismiss = { dialog = null },
         )
+        SettingsDialog.SendLog -> SendLogDialog { dialog = null }
         null -> Unit
     }
 }
@@ -266,6 +308,48 @@ private fun DialogPanel(content: @Composable () -> Unit) {
             .padding(Tok.SpXl),
         verticalArrangement = Arrangement.spacedBy(Tok.SpM),
     ) { content() }
+}
+
+/** Debug builds: read the log, share it, or open it on a phone on the same Wi-Fi. */
+@Composable
+private fun SendLogDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val log = remember { DebugLog.text() }
+    val server = remember { LogServer(DebugLog::text) }
+    DisposableEffect(Unit) { onDispose(server::close) }
+    var shareFailed by remember { mutableStateOf(false) }
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { first.tryFocus() }
+    Dialog(onDismissRequest = onDismiss) {
+        DialogPanel {
+            Text("Send log", style = MaterialTheme.typography.headlineSmall, color = Tok.Text)
+            server.address?.let {
+                Text("On a phone on the same Wi-Fi, open this address and download the log:", style = MaterialTheme.typography.bodyMedium, color = Tok.Text2)
+                Text(it, style = MaterialTheme.typography.titleLarge, color = Tok.Text)
+            }
+            Text(
+                if (shareFailed) "No app on this device can share it. Use a phone, or take a photo of this screen." else "Keep this screen open until you have it.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (shareFailed) Tok.Amber else Tok.Text2,
+            )
+            // The newest lines, so a photo of the TV is enough.
+            Text(
+                log.lines().takeLast(14).joinToString("\n"),
+                style = MaterialTheme.typography.bodySmall,
+                color = Tok.Text2,
+                modifier = Modifier.heightIn(max = 230.dp).verticalScroll(rememberScrollState(Int.MAX_VALUE)),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(Tok.SpM)) {
+                AppButton("Share", {
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_SUBJECT, "livTvee log").putExtra(Intent.EXTRA_TEXT, DebugLog.text())
+                    shareFailed = context.packageManager.queryIntentActivities(send, 0).isEmpty() ||
+                        runCatching { context.startActivity(Intent.createChooser(send, "Send log")) }.isFailure
+                }, Modifier.focusRequester(first))
+                AppButton("Close", onDismiss)
+            }
+        }
+    }
 }
 
 @Composable

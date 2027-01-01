@@ -1,17 +1,25 @@
 package dev.livtvee.tv.app
 
 import android.app.Application
+import android.content.Context
+import android.os.Build
+import android.os.SystemClock
+import android.util.Log
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.livtvee.tv.BuildConfig
 import dev.livtvee.tv.core.AppSettings
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import dev.livtvee.tv.core.Channel
+import dev.livtvee.tv.core.Genres
 import dev.livtvee.tv.core.CredentialStore
 import dev.livtvee.tv.core.JioCredentials
 import dev.livtvee.tv.core.CustomPlaylist
+import dev.livtvee.tv.core.DebugLog
 import dev.livtvee.tv.core.EpgProgram
 import dev.livtvee.tv.core.Http
+import dev.livtvee.tv.core.LogUpload
 import dev.livtvee.tv.core.Provider
 import dev.livtvee.tv.core.Quality
 import dev.livtvee.tv.core.Reminder
@@ -22,8 +30,11 @@ import dev.livtvee.tv.playback.PlayerHost
 import dev.livtvee.tv.providers.jiotv.HdneaCache
 import dev.livtvee.tv.providers.jiotv.JioApi
 import dev.livtvee.tv.providers.jiotv.JioAuth
+import dev.livtvee.tv.providers.jiotv.JioConst
+import dev.livtvee.tv.providers.jiotv.JioSdk
 import dev.livtvee.tv.providers.jiotv.JioTokenStore
 import dev.livtvee.tv.providers.jiotv.SESSION_ENDED_MSG
+import dev.livtvee.tv.providers.jiotv.SUBSCRIPTION_REQUIRED_MSG
 import dev.livtvee.tv.providers.jiotv.VerifyOtpOutcome
 import dev.livtvee.tv.providers.IptvOrg
 import dev.livtvee.tv.providers.Samsung
@@ -40,6 +51,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
@@ -129,15 +141,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             override fun clear() = jioStore.clear()
         },
         store.deviceId(),
+        deviceName = "${Build.BRAND} ${Build.MODEL}",
+        productName = Build.PRODUCT ?: "android",
     )
     private val jioApi = JioApi(jioAuth)
     private val jioTokens = HdneaCache()
+    private val jioSdk = JioSdk(jioAuth, jioApi, Build.VERSION.RELEASE ?: "13", "${Build.MANUFACTURER} ${Build.MODEL}")
 
     private val _jioSignIn = MutableStateFlow(JioSignIn())
     val jioSignIn: StateFlow<JioSignIn> = _jioSignIn.asStateFlow()
 
     /** The TV's country ("IN"), used to put local channels first. */
-    val homeCountry: String = Locale.getDefault().country.uppercase()
+    /**
+     * The TV's country for free channels. Many Indian TVs run in English (US), so an Indian time
+     * zone counts as India whatever the language setting says.
+     */
+    val homeCountry: String = homeCountryOf(Locale.getDefault().country, java.util.TimeZone.getDefault().id)
 
     private val _settings = MutableStateFlow(store.loadSettings())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
@@ -147,6 +166,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _epg = MutableStateFlow<Map<String, List<EpgProgram>>>(emptyMap())
     val epg: StateFlow<Map<String, List<EpgProgram>>> = _epg.asStateFlow()
+
+    /** The language and genre questions are on screen (first run, or reopened from Settings). */
+    private val _prefsOpen = MutableStateFlow(!_settings.value.prefsDone)
+    val prefsOpen: StateFlow<Boolean> = _prefsOpen.asStateFlow()
+
+    fun openPreferences() {
+        _prefsOpen.value = true
+    }
+
+    /** Saves the answers (empty lists: no preference) and closes the questions. */
+    fun savePreferences(languages: List<String>, genres: List<String>, samsungRegions: List<String>) {
+        updateSettings {
+            it.copy(
+                prefsDone = true,
+                languages = languages,
+                genres = genres,
+                samsungRegions = samsungRegions.ifEmpty { listOf(ALL_REGIONS) },
+            )
+        }
+        _sources.update { it.copy(samsung = samsungShown()) }
+        _prefsOpen.value = false
+    }
 
     private val _page = MutableStateFlow(Page.Home)
     val page: StateFlow<Page> = _page.asStateFlow()
@@ -176,14 +217,49 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var playJob: Job? = null
     private var iptvJob: Job? = null
     private var sleepJob: Job? = null
+    private var logJob: Job? = null
+
+    /** Test builds: whether the JioTV log is sent to the developer (Settings turns it off). */
+    private val testPrefs = app.getSharedPreferences("test_build", Context.MODE_PRIVATE)
+    private val _logUpload = MutableStateFlow(testPrefs.getBoolean("send_log", true))
+    val logUpload: StateFlow<Boolean> = _logUpload.asStateFlow()
+
+    fun setLogUpload(on: Boolean) {
+        testPrefs.edit { putBoolean("send_log", on) }
+        _logUpload.value = on
+        if (!on) logJob?.cancel()
+    }
+
+    /** Sends the log a few seconds after the last thing worth reporting. */
+    private fun sendLog() {
+        if (!LogUpload.ready || !_logUpload.value) return
+        logJob?.cancel()
+        logJob = viewModelScope.launch {
+            delay(5_000)
+            LogUpload.send()
+        }
+    }
 
     private val _update = MutableStateFlow<Update>(Update.Idle)
     val update: StateFlow<Update> = _update.asStateFlow()
 
     init {
+        // Only test builds log (to logcat); a release build keeps no record of what is played.
+        if (BuildConfig.DEBUG) DebugLog.sink = { Log.i("LivTvee", it) }
+        DebugLog.add(
+            "livTvee ${BuildConfig.VERSION_NAME} debug, ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, " +
+                "JioTV ${if (jioAuth.isLoggedIn) "signed in (v${jioAuth.credentials.value.signInV})" else "signed out"}",
+        )
         refresh()
         startReminderTicker()
         autoCheckForUpdate()
+        if (LogUpload.ready && _logUpload.value) {
+            showNotice(
+                "This is a test build",
+                "It sends the developer a log of the JioTV channels you play and their errors, without your number or sign-in. You can turn that off in Settings.",
+                seconds = 15,
+            )
+        }
         val s = _settings.value
         if (s.resumeLastOnLaunch) s.lastChannelId?.let(::playWhenLoaded)
     }
@@ -209,7 +285,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _sources.update { it.copy(loadingJio = true) }
             jioApi.fetchChannels()
                 .onSuccess { list ->
-                    _sources.update { it.copy(jio = list, loadingJio = false) }
+                    DebugLog.add("JioTV list: ${list.size} channels")
+                    val refused = _settings.value.jioNotInPlan.toSet()
+                    _sources.update { s -> s.copy(jio = list.map { it.copy(notInPlan = it.id in refused) }, loadingJio = false) }
                     // Guides for the first channels; the rest load when a channel is played.
                     list.take(JIO_EPG_PREFETCH).chunked(6).forEach { batch ->
                         batch.map { ch -> async { ch.id to jioApi.fetchEpg(ch.rawId) } }.awaitAll()
@@ -232,12 +310,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun jioPhoneChanged(phone: String) = _jioSignIn.update { it.copy(phone = phone.filter(Char::isDigit).take(10), message = null) }
+    fun jioPhoneChanged(phone: String) = _jioSignIn.update { it.copy(phone = JioAuth.phoneDigits(phone), message = null) }
 
     fun jioSendOtp() {
         val phone = _jioSignIn.value.phone
         if (phone.length != 10) {
-            _jioSignIn.update { it.copy(message = "Enter the 10-digit Jio number.", ok = false) }
+            _jioSignIn.update { it.copy(message = "Enter the 10-digit Jio mobile number.", ok = false) }
             return
         }
         _jioSignIn.update { it.copy(busy = true, message = null) }
@@ -282,6 +360,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun jioSignedInDone() {
         _jioSignIn.value = JioSignIn()
+        updateSettings { it.copy(jioNotInPlan = emptyList()) } // another number, another plan
         showNotice("Signed in to JioTV", "Loading your channels…")
         loadJio()
     }
@@ -296,53 +375,142 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** The ways to start a JioTV channel, in the order they are tried. */
+    private enum class JioWay(val label: String) {
+        Sdk("player SDK"),
+        Official("JioTV app"),
+
+        /** The request this app always sent, which mobile plans play with. */
+        Mobile("mobile"),
+    }
+
+    /**
+     * Tries each [JioWay] until the channel plays. A stream that stops later is asked for again,
+     * up to twice, as the JioTV player does. When every way fails the first one's error is shown (debug
+     * builds list them all).
+     */
     private fun playJio(channel: Channel, quality: Quality) {
         player.showTuning()
         playJob = viewModelScope.launch {
-            val live = jioApi.getLiveUrl(channel.rawId).getOrElse { e ->
-                checkJioRevoked()
-                if (_current.value?.id == channel.id) player.showError(e.message ?: "This channel isn't playing right now.")
-                return@launch
+            val errors = ArrayList<Pair<JioWay, String>>()
+            for (way in JioWay.entries) {
+                var restarts = 0
+                while (true) {
+                    val error = startJio(way, channel, quality)
+                    if (_current.value?.id != channel.id) return@launch
+                    DebugLog.add("JioTV ${channel.rawId} ${channel.name} (${if (channel.requiresSubscription) "premium" else "free or Jio"}), ${way.label} way: ${error ?: "plays"}")
+                    if (error != null) {
+                        errors += way to error
+                        break
+                    }
+                    markNotInPlan(channel, false)
+                    sendLog()
+                    if (_epg.value[channel.id].isNullOrEmpty()) mergeEpg(mapOf(channel.id to jioApi.fetchEpg(channel.rawId)))
+                    val since = SystemClock.elapsedRealtime()
+                    val stopped = player.state.first { it.status == PlayerHost.Status.Error }
+                    if (SystemClock.elapsedRealtime() - since > 60_000) restarts = 0
+                    if (restarts++ == 2) {
+                        sendLog()
+                        player.showError(stopped.error ?: NOT_PLAYING)
+                        return@launch
+                    }
+                    player.showTuning()
+                }
+                if (!jioAuth.isLoggedIn) break // the session ended: another way can't help
+                player.showTuning()
             }
-            if (_current.value?.id != channel.id) return@launch
-            live.hdnea.takeIf { it.isNotEmpty() }?.let { jioTokens.set(channel.rawId, it) }
-            val dash = live.wantsDash(quality)
-            val url = if (dash) live.selectBestMpd(quality) else live.selectBestHls(quality)
-            if (url.isEmpty()) {
-                player.showError("JioTV didn't send a stream for this channel.")
-                return@launch
-            }
-            val interceptor = JioInterceptor({ jioAuth.credentials.value }, channel.rawId, url, dash, jioTokens)
-            val drm = if (dash && live.licenseUrl.isNotEmpty()) {
-                JioDrmCallback(
-                    jioApi,
-                    live.licenseUrl,
-                    url,
-                    channel.rawId,
-                    { jioTokens.effective(channel.rawId, url) },
-                    OkHttpDataSource.Factory(Http.client),
-                )
-            } else {
-                null
-            }
-            player.playJio(channel, url, dash, interceptor, drm, quality)
-            if (_epg.value[channel.id].isNullOrEmpty()) mergeEpg(mapOf(channel.id to jioApi.fetchEpg(channel.rawId)))
+            sendLog()
+            checkJioRevoked()
+            val all = if (BuildConfig.DEBUG) errors.joinToString("") { (w, e) -> "\n${w.label}: $e" } else ""
+            val refused = isNotInPlan(errors.map { it.second })
+            markNotInPlan(channel, refused)
+            player.showError((if (refused) NOT_IN_PLAN_MSG else errors.firstOrNull()?.second ?: NOT_PLAYING) + all)
         }
+    }
+
+    /** Remembers (and labels) whether the signed-in plan includes [channel]. */
+    private fun markNotInPlan(channel: Channel, refused: Boolean) {
+        if ((channel.id in _settings.value.jioNotInPlan) == refused) return
+        updateSettings { s -> s.copy(jioNotInPlan = if (refused) s.jioNotInPlan + channel.id else s.jioNotInPlan - channel.id) }
+        _sources.update { s -> s.copy(jio = s.jio.map { if (it.id == channel.id) it.copy(notInPlan = refused) else it }) }
+    }
+
+    /** Null once [channel] plays this [way], else the error to show. */
+    private suspend fun startJio(way: JioWay, channel: Channel, quality: Quality): String? {
+        if (way == JioWay.Mobile) return startJioMobile(channel, quality)
+        val play = jioSdk.liveUrl(channel.rawId, official = way == JioWay.Official).getOrElse { return it.message ?: NOT_PLAYING }
+        if (_current.value?.id != channel.id) return null
+        player.playJioSdk(
+            channel,
+            play.url,
+            play.dash,
+            play.license,
+            jioSdk.streamHeaders(channel.rawId, play),
+            jioSdk.userAgent,
+            JioConst.languageCode(channel.languageId),
+            quality,
+        )
+        return awaitStart()
+    }
+
+    /** Null when the stream just started plays (or is still loading after 30 s), else the player's error. */
+    private suspend fun awaitStart(): String? {
+        val s = withTimeoutOrNull(30_000) {
+            player.state.first { it.status == PlayerHost.Status.Playing || it.status == PlayerHost.Status.Error }
+        }
+        return if (s?.status == PlayerHost.Status.Error) s.error ?: NOT_PLAYING else null
+    }
+
+    /** The mobile-plan way, as it always was; null once the stream plays, else the error to show. */
+    private suspend fun startJioMobile(channel: Channel, quality: Quality): String? {
+        val live = jioApi.getLiveUrl(channel.rawId).getOrElse { e ->
+            return e.message ?: NOT_PLAYING
+        }
+        if (_current.value?.id != channel.id) return null
+        live.hdnea.takeIf { it.isNotEmpty() }?.let { jioTokens.set(channel.rawId, it) }
+        val dash = live.wantsDash(quality)
+        val url = if (dash) live.selectBestMpd(quality) else live.selectBestHls(quality)
+        if (url.isEmpty()) {
+            return "JioTV didn't send a stream for this channel."
+        }
+        val interceptor = JioInterceptor({ jioAuth.credentials.value }, channel.rawId, url, dash, jioTokens)
+        val drm = if (dash && live.licenseUrl.isNotEmpty()) {
+            JioDrmCallback(
+                jioApi,
+                live.licenseUrl,
+                url,
+                channel.rawId,
+                { jioTokens.effective(channel.rawId, url) },
+                OkHttpDataSource.Factory(Http.client),
+            )
+        } else {
+            null
+        }
+        player.playJio(channel, url, dash, interceptor, drm, quality)
+        return awaitStart()
     }
 
     /** Countries the free channels load for; by default the TV's own. */
     fun iptvCountries(s: AppSettings = _settings.value): List<String> =
         s.iptvCountries ?: listOfNotNull(homeCountry.takeIf { it.length == 2 })
 
+    /** Every Samsung TV+ channel in every region, as loaded; [Sources.samsung] is the chosen regions' part. */
+    private var samsungFull: List<Channel> = emptyList()
+
+    /** The Samsung TV+ channels of the chosen regions, this TV's own first, each listed once. */
+    private fun samsungShown(): List<Channel> =
+        samsungInRegions(samsungFull, _settings.value.samsungRegions, homeCountry)
+
+    /** How many Samsung TV+ channels each region has (upper-case codes), across every region. */
+    fun samsungRegionCounts(): Map<String, Int> = samsungFull.groupingBy { it.regionOrLang.uppercase() }.eachCount()
+
     private fun loadSamsung() = viewModelScope.launch {
         _sources.update { it.copy(loadingSamsung = true) }
         try {
             val cat = Samsung.fetchChannels()
-            // Local channels first, then the rest (the same channel can be listed in several regions).
-            val seen = HashSet<String>()
-            val ordered = (cat.channels.filter { it.regionOrLang == homeCountry } + cat.channels).filter { seen.add(it.id) }
+            samsungFull = cat.channels
             _sources.update {
-                it.copy(samsung = ordered, samsungHeaders = cat.headers, samsungRegions = cat.regions, loadingSamsung = false)
+                it.copy(samsung = samsungShown(), samsungHeaders = cat.headers, samsungRegions = cat.regions, loadingSamsung = false)
             }
             mergeEpg(cat.inlineEpg)
             launch {
@@ -390,10 +558,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun channelsFor(page: Page): List<Channel> {
         val s = _sources.value
         return when (page) {
-            Page.JioTv -> s.jio
+            Page.JioTv -> Genres.inLanguages(s.jio, _settings.value.languages)
             Page.Samsung -> s.samsung
-            Page.Iptv -> s.iptv
-            Page.Hd -> s.all.filter { it.isHd }
+            Page.Iptv -> Genres.inLanguages(s.iptv, _settings.value.languages)
+            Page.Hd -> Genres.inLanguages(s.all, _settings.value.languages).filter { it.isHd }
             Page.Favourites -> channelsById(_settings.value.favorites)
             else -> emptyList()
         }
@@ -727,5 +895,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 }
 
 private const val JIO_EPG_PREFETCH = 36
+/** [localeCountry] upper-cased, except that an Indian time zone means India. */
+internal fun homeCountryOf(localeCountry: String, timeZoneId: String): String =
+    if (timeZoneId == "Asia/Kolkata" || timeZoneId == "Asia/Calcutta") "IN" else localeCountry.uppercase()
+
+/** The [AppSettings.samsungRegions] entry meaning every region. */
+const val ALL_REGIONS = "all"
+
+/**
+ * The channels of [regions] (upper-case codes; [ALL_REGIONS] or none: every region), those of
+ * [home] first. A channel listed in several regions is kept once.
+ */
+internal fun samsungInRegions(channels: List<Channel>, regions: List<String>, home: String): List<Channel> {
+    val wanted = regions.map { it.uppercase() }.toSet()
+    val all = wanted.isEmpty() || ALL_REGIONS.uppercase() in wanted
+    val picked = if (all) channels else channels.filter { it.regionOrLang.uppercase() in wanted }
+    val seen = HashSet<String>()
+    return (picked.filter { it.regionOrLang == home } + picked).filter { seen.add(it.id) }
+}
+
+private const val NOT_PLAYING = "This channel isn't playing right now."
+
+/** Shown when JioTV turned the channel down for the plan every way it was asked. */
+internal const val NOT_IN_PLAN_MSG = "Not in your plan: JioTV says the plan on the number you signed in with doesn't include this channel. " +
+    "The JioTV+ app on a JioFiber or AirFiber box signs in with that connection's own plan, which livTvee can't use yet."
+
+/** True when every way failed only because JioTV said the plan doesn't include the channel. */
+internal fun isNotInPlan(errors: List<String>): Boolean =
+    errors.isNotEmpty() && errors.all { it.startsWith(SUBSCRIPTION_REQUIRED_MSG) }
 private const val UPDATE_CHECK_EVERY_MS = 6 * 60 * 60 * 1000L
 private const val UPDATE_CHECK_DELAY_MS = 10_000L

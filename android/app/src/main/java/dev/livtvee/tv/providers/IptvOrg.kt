@@ -76,6 +76,10 @@ object IptvOrg {
     @Serializable
     internal data class OrgLogo(val channel: String, val feed: String? = null, val in_use: Boolean = true, val url: String)
 
+    /** A channel's feed; only its languages (ISO 639-3) are read. */
+    @Serializable
+    internal data class OrgFeed(val channel: String, val languages: List<String> = emptyList())
+
     @Serializable
     internal data class OrgNamed(val id: String? = null, val code: String? = null, val name: String)
 
@@ -132,10 +136,19 @@ object IptvOrg {
         val logos = runCatching { json("logos") }.getOrDefault("[]".toByteArray())
         val countries = runCatching { json("countries") }.getOrDefault("[]".toByteArray())
         val categories = runCatching { json("categories") }.getOrDefault("[]".toByteArray())
+        val feeds = runCatching { json("feeds") }.getOrDefault("[]".toByteArray())
         return withContext(Dispatchers.Default) {
-            buildOrgCatalog(channels, streams, logos, countries, categories, req.countries, req.hideNsfw)
+            buildOrgCatalog(channels, streams, logos, countries, categories, req.countries, req.hideNsfw, feeds)
         }
     }
+
+    /** iptv-org's ISO 639-3 codes for the languages JioTV lists, under JioTV's names. */
+    internal val LANGUAGE_NAMES = mapOf(
+        "hin" to "Hindi", "mar" to "Marathi", "pan" to "Punjabi", "urd" to "Urdu", "ben" to "Bengali",
+        "eng" to "English", "mal" to "Malayalam", "tam" to "Tamil", "guj" to "Gujarati", "ori" to "Odia",
+        "ory" to "Odia", "tel" to "Telugu", "bho" to "Bhojpuri", "kan" to "Kannada", "asm" to "Assamese",
+        "nep" to "Nepali", "fra" to "French",
+    )
 
     /** Vertical resolution from a quality label such as "1080p" or "576i". */
     internal fun qualityHeight(q: String?): Int = q?.trimEnd { it.isLetter() }?.toIntOrNull() ?: 0
@@ -164,6 +177,7 @@ object IptvOrg {
         categoriesJson: ByteArray,
         countriesFilter: List<String>,
         hideNsfw: Boolean,
+        feedsJson: ByteArray = "[]".toByteArray(),
     ): Catalog {
         val channels = AppJson.decodeFromString(ListSerializer(OrgChannel.serializer()), channelsJson.decodeToString())
         val streams = AppJson.decodeFromString(ListSerializer(OrgStream.serializer()), streamsJson.decodeToString())
@@ -175,6 +189,9 @@ object IptvOrg {
         }.getOrDefault(emptyList())
         val countryNames = named(countriesJson).associate { ((it.code ?: it.id).orEmpty()).uppercase() to it.name }
         val categoryNames = named(categoriesJson).associate { (it.id ?: it.code).orEmpty() to it.name }
+        val languagesOf = HashMap<String, LinkedHashSet<String>>()
+        runCatching { AppJson.decodeFromString(ListSerializer(OrgFeed.serializer()), feedsJson.decodeToString()) }.getOrDefault(emptyList())
+            .forEach { f -> languagesOf.getOrPut(f.channel) { LinkedHashSet() }.addAll(f.languages.map { LANGUAGE_NAMES[it] ?: it }) }
 
         // Best stream per channel id; streams not linked to a channel are kept by title.
         val best = HashMap<String, OrgStream>()
@@ -226,6 +243,7 @@ object IptvOrg {
                 isHd = qualityHeight(stream.quality) >= 720,
                 streamUrl = stream.url,
                 httpHeaders = streamHeaders(stream),
+                languages = languagesOf[ch.id]?.toList().orEmpty(),
             )
         }
         // Streams without a channel record have no country, so they only show for every country.
