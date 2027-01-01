@@ -74,7 +74,7 @@ private fun JioSignInPage(vm: AppViewModel, loading: Boolean) {
                 modifier = Modifier.padding(top = Tok.SpXl),
             )
             Text(
-                if (st.otpSent) "Enter your code" else "Sign in with your mobile",
+                if (st.otpSent) "Enter your code" else "Sign in with your Jio number",
                 style = MaterialTheme.typography.headlineMedium,
                 color = Tok.Text,
                 modifier = Modifier.padding(top = Tok.SpXs),
@@ -83,7 +83,7 @@ private fun JioSignInPage(vm: AppViewModel, loading: Boolean) {
                 if (st.otpSent) {
                     "We sent a 6-digit code by SMS to +91 ${formatPhone(st.phone)}. It can take a few seconds to arrive."
                 } else {
-                    "Use the Jio number linked to your subscription. We'll text you a one-time code."
+                    "Use the Jio mobile number your plan is on. JioFiber landline numbers don't work here."
                 },
                 style = MaterialTheme.typography.bodyLarge,
                 color = Tok.Text2,
@@ -111,11 +111,11 @@ private fun JioSignInPage(vm: AppViewModel, loading: Boolean) {
                 }
             }
             if (!st.otpSent) {
-                Text("Mobile number", style = MaterialTheme.typography.titleSmall, color = Tok.Text2)
+                Text("Jio mobile number", style = MaterialTheme.typography.titleSmall, color = Tok.Text2)
                 TextInput(
                     value = st.phone,
                     onChange = vm::jioPhoneChanged,
-                    placeholder = "10-digit Jio number",
+                    placeholder = "10-digit number",
                     keyboard = KeyboardType.Phone,
                     onDone = vm::jioSendOtp,
                     modifier = Modifier.fillMaxWidth().focusRequester(field),

@@ -10,6 +10,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
+import okio.ByteString.Companion.encodeUtf8
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -56,7 +57,7 @@ class JioAuthTest {
     @Test
     fun verifyOtpSavesTokensAndBeginsSession(): Unit = runBlocking {
         val fake = Fake()
-        fake.routes[JioConst.VERIFY_OTP_V1_URL] = 200 to """{"authToken":"AT","refreshToken":"RT","ssoToken":"SSO",
+        fake.routes[JioConst.VERIFY_OTP_V2_URL] = 200 to """{"authToken":"AT","refreshToken":"RT","ssoToken":"SSO",
             "lbCookie":"3","sessionAttributes":{"user":{"subscriberId":"S1","unique":"U1","uid":"ID1"}}}"""
         fake.routes[JioConst.BEGIN_SESSION_URL] = 200 to "{}"
         val store = FakeStore()
@@ -67,6 +68,7 @@ class JioAuthTest {
         assertEquals("abcdef0123456789", creds.deviceId)
         assertEquals(1_000L, creds.lastTokenRefreshTs)
         assertEquals(creds, store.saved)
+        assertEquals(2, creds.signInV)
         assertTrue(auth.isLoggedIn)
         val (req, body) = fake.seen.first()
         assertTrue(body.contains("\"otp\":\"123456\""))
@@ -79,7 +81,7 @@ class JioAuthTest {
     @Test
     fun verifyOtpReportsDeviceLimitThenExpiresOthers(): Unit = runBlocking {
         val fake = Fake()
-        fake.routes[JioConst.VERIFY_OTP_V1_URL] = 200 to """{"data":{"tempToken":"TMP",
+        fake.routes[JioConst.VERIFY_OTP_V2_URL] = 200 to """{"data":{"tempToken":"TMP",
             "sessionAttributes":{"user":{"subscriberId":"S1","unique":"U1","uid":"ID1"}}}}"""
         fake.routes[JioConst.EXPIRE_ALL_USERS_URL] = 200 to """{"data":{"ssoToken":"SSO","authToken":"AT","refreshToken":"RT"}}"""
         val store = FakeStore()
@@ -99,7 +101,53 @@ class JioAuthTest {
         val fake = Fake()
         fake.routes[JioConst.SEND_OTP_URL] = 503 to "<html><body>down</body></html>"
         val auth = JioAuth(FakeStore(), "dev", fake.client)
-        assertEquals("Send OTP failed (503)", auth.sendOtp("9876543210").exceptionOrNull()?.message)
+        assertEquals(
+            "JioTV's sign-in isn't responding right now (error 503). Try again in a minute.",
+            auth.sendOtp("9876543210").exceptionOrNull()?.message,
+        )
+    }
+
+    @Test
+    fun signInErrorsArePlainSentences() {
+        assertEquals(
+            "JioTV only signs in Jio mobile numbers, not JioFiber landlines or other networks.",
+            signInError(true, 400, """{"code":1002,"message":"Please login with a Jio phone number"}"""),
+        )
+        assertEquals(
+            "That code is wrong or has expired. Check the SMS, or send a new code.",
+            signInError(false, 400, """{"code":1003,"message":"Invalid OTP"}"""),
+        )
+        assertEquals("Number blocked.", signInError(true, 403, """{"message":"number blocked"}"""))
+        assertEquals("Too many tries. Wait a few minutes, then try again.", signInError(true, 429, ""))
+        assertEquals("Couldn't send the code (error 400). Try again.", signInError(true, 400, "<html>x</html>"))
+    }
+
+    @Test
+    fun typedNumbersLoseTheirPrefix() {
+        assertEquals("2212345678", JioAuth.phoneDigits("022 1234 5678"))
+        assertEquals("9876543210", JioAuth.phoneDigits("+91 98765 43210"))
+        assertEquals("9123456789", JioAuth.phoneDigits("9123456789"))
+        assertEquals("9198765", JioAuth.phoneDigits("9198765"))
+        assertEquals("9876543210", JioAuth.phoneDigits("98765432101"))
+    }
+
+    @Test
+    fun accountTypeComesFromTheToken() {
+        fun token(json: String) = "h." + json.encodeUtf8().base64Url().trimEnd('=') + ".s"
+        assertEquals("JIO", JioAuth.accountType(token("""{"userType":"JIO"}""")))
+        assertEquals("JIO", JioAuth.accountType(token("""{"data":{"userType":"JIO"}}""")))
+        assertNull(JioAuth.accountType(token("""{"exp":1}""")))
+        assertNull(JioAuth.accountType("at"))
+    }
+
+    @Test
+    fun paywallPlaceholderMeansNotInThePlan(): Unit = runBlocking {
+        val fake = Fake()
+        fake.routes[JioConst.PLAYBACK_OFFICIAL_URL] =
+            200 to """{"result":"https://c/bpk-tv/Sony_PayWall/Fallback/index.m3u8?a=1"}"""
+        val auth = JioAuth(FakeStore(fresh), "dev", fake.client) { 10_000_000L }
+        val err = JioSdk(auth, JioApi(auth), "11", "x").liveUrl("144", official = true).exceptionOrNull()
+        assertEquals(SUBSCRIPTION_REQUIRED_MSG, err?.message)
     }
 
     @Test
@@ -199,5 +247,162 @@ class JioAuthTest {
         assertFalse(auth.isLoggedIn)
         assertTrue(fake.seen.single().second.contains("\"refreshToken\":\"rt\""))
         assertNull(fake.seen.single().first.header("ssotoken"))
+    }
+
+    @Test
+    fun verifyFallsBackToV1OnlyWhenV2IsMissing(): Unit = runBlocking {
+        val fake = Fake()
+        fake.routes[JioConst.VERIFY_OTP_V1_URL] = 200 to """{"authToken":"AT","refreshToken":"RT","ssoToken":"SSO",
+            "sessionAttributes":{"user":{"subscriberId":"S1","unique":"U1","uid":"ID1"}}}"""
+        val auth = JioAuth(FakeStore(), "dev", fake.client) { 1_000_000L }
+        assertTrue(auth.verifyOtp("9876543210", "123456").getOrThrow() is VerifyOtpOutcome.Success)
+        assertEquals(
+            listOf(JioConst.VERIFY_OTP_V2_URL, JioConst.VERIFY_OTP_V1_URL),
+            fake.seen.take(2).map { it.first.url.toString() },
+        )
+
+        val wrong = Fake()
+        wrong.routes[JioConst.VERIFY_OTP_V2_URL] = 400 to """{"message":"Invalid OTP"}"""
+        assertTrue(JioAuth(FakeStore(), "dev", wrong.client).verifyOtp("9876543210", "1").isFailure)
+        assertEquals(1, wrong.seen.size)
+    }
+
+    @Test
+    fun refusedRefreshTriesTheAppsV2Refresh(): Unit = runBlocking {
+        val fake = Fake()
+        fake.routes[JioConst.REFRESH_ACCESS_TOKEN_URL] = 400 to """{"message":"Invalid refresh token"}"""
+        fake.routes[JioConst.REFRESH_ACCESS_TOKEN_V2_URL] = 200 to """{"authToken":"AT2","refreshToken":"RT2"}"""
+        val store = FakeStore(signedIn)
+        val auth = JioAuth(store, "dev", fake.client) { 10_000_000L }
+        assertEquals(SessionCheck.Active, auth.checkSession())
+        assertEquals("AT2", store.saved.accessToken)
+        assertEquals("RT2", store.saved.refreshToken)
+        val v2 = fake.seen[1].first
+        assertEquals(JioConst.REFRESH_ACCESS_TOKEN_V2_URL, v2.url.toString())
+        assertEquals("at", v2.header("accesstoken"))
+        assertEquals("uniq", v2.header("uniqueId"))
+    }
+
+    @Test
+    fun v2SignInRenewsThroughV2AndNeverEarly(): Unit = runBlocking {
+        val fake = Fake()
+        fake.routes[JioConst.REFRESH_ACCESS_TOKEN_V2_URL] = 200 to """{"authToken":"AT2"}"""
+        val store = FakeStore(signedIn.copy(signInV = 2))
+        val auth = JioAuth(store, "dev", fake.client) { 10_000_000L }
+        auth.ensureFreshTokens()
+        assertEquals(0, fake.seen.size)
+        assertTrue(auth.refreshAccessToken().isSuccess)
+        assertEquals(JioConst.REFRESH_ACCESS_TOKEN_V2_URL, fake.seen.single().first.url.toString())
+        assertEquals("AT2", store.saved.accessToken)
+        assertEquals("rt", store.saved.refreshToken)
+        assertEquals(2, store.saved.signInV)
+
+        // A v2 refusal ends the session without asking v1.
+        val refused = Fake()
+        refused.routes[JioConst.REFRESH_ACCESS_TOKEN_V2_URL] = 401 to "{}"
+        val auth2 = JioAuth(FakeStore(signedIn.copy(signInV = 2)), "dev", refused.client) { 10_000_000L }
+        assertEquals(SessionCheck.Revoked, auth2.checkSession())
+        assertEquals(1, refused.seen.size)
+    }
+
+    @Test
+    fun officialWayAsksAsTheJioTvAppDoes(): Unit = runBlocking {
+        val fake = Fake()
+        fake.routes[epg0] = 200 to """{"epg":[{"srno":251225183000123,"showname":"News","showtime":"18:30:00",
+            "startEpoch":9000,"endEpoch":11000}]}"""
+        fake.routes[JioConst.PLAYBACK_OFFICIAL_URL] = 200 to """{"result":"https://c/bpk-tv/x/index.m3u8",
+            "mpd":{"result":"https://c/bpk-tv/x/index.mpd","key":"https://k/lic"}}"""
+        val auth = JioAuth(FakeStore(fresh), "dev", fake.client) { 10_000_000L }
+        val sdk = JioSdk(auth, JioApi(auth), "11", "Acme Box")
+        val play = sdk.liveUrl("144", official = true).getOrThrow()
+        // The Widevine stream, although there is a live HLS one.
+        assertEquals(SdkPlay("https://c/bpk-tv/x/index.mpd", true, "https://k/lic", 251225183000123, true), play)
+        val (req, form) = fake.seen.last()
+        assertEquals(JioConst.PLAYBACK_OFFICIAL_URL, req.url.toString())
+        assertEquals(
+            "stream_type=Seek&channel_id=144&programId=251225183000123&srno=20251225183&begin=19700101T023000&end=19700101T030320",
+            form,
+        )
+        assertEquals("at", req.header("accesstoken"))
+        assertNull(req.header("ssotoken"))
+        assertNull(req.header("x-platform"))
+        assertEquals("315", req.header("versionCode"))
+        assertEquals("crm", req.header("userId"))
+        assertEquals("315", sdk.streamHeaders("144", play)["versioncode"])
+    }
+
+    private val fresh = signedIn.copy(lastTokenRefreshTs = 10_000, lastSsoRefreshTs = 10_000)
+    private val epg0 = "https://jiotvapi.cdn.jio.com/apis/v1.3/getepg/get?offset=0&channel_id=144"
+
+    @Test
+    fun sdkAsksForTheProgrammeOnNowWithTheSdkHeaders(): Unit = runBlocking {
+        val fake = Fake()
+        fake.routes[JioConst.BEGIN_SESSION_URL] = 200 to "{}"
+        fake.routes[epg0] = 200 to """{"epg":[{"srno":251225183000123,"showname":"News","showtime":"18:30:00",
+            "startEpoch":9000,"endEpoch":11000}]}"""
+        fake.routes[JioConst.PLAYBACK_URL] = 200 to """{"result":"https://c/bpk-tv/x/index.m3u8?__hdnea__=t",
+            "mpd":{"result":"https://c/bpk-tv/x/index.mpd","key":"https://k/lic"}}"""
+        val auth = JioAuth(FakeStore(fresh), "dev", fake.client) { 10_000_000L }
+        val sdk = JioSdk(auth, JioApi(auth), "11", "Acme Box")
+        val play = sdk.liveUrl("144").getOrThrow()
+        assertEquals(SdkPlay("https://c/bpk-tv/x/index.m3u8?__hdnea__=t", false, "https://k/lic", 251225183000123), play)
+
+        val begin = fake.seen.first().first
+        assertEquals(JioConst.BEGIN_SESSION_URL, begin.url.toString())
+        assertEquals("crm", begin.header("userId"))
+        assertEquals("false", begin.header("isott"))
+        val (req, form) = fake.seen.last()
+        assertEquals(JioConst.PLAYBACK_URL, req.url.toString())
+        assertEquals(
+            "stream_type=Seek&channel_id=144&programId=251225183000123&showtime=183000&srno=20251225183&begin=&end=",
+            form,
+        )
+        assertEquals("crm", req.header("userId"))
+        assertEquals("crm", req.header("crmid"))
+        assertEquals("android_mobile", req.header("x-platform"))
+        assertEquals("144", req.header("channel_id"))
+        assertEquals("Acme Box", req.header("dm"))
+        assertEquals("11", req.header("osVersion"))
+        assertEquals("", req.header("camid"))
+        assertNull(req.header("usertype"))
+        assertNull(req.header("srno"))
+
+        // The session is begun once.
+        sdk.liveUrl("144").getOrThrow()
+        assertEquals(1, fake.seen.count { it.first.url.toString() == JioConst.BEGIN_SESSION_URL })
+
+        val h = sdk.streamHeaders("144", play)
+        assertEquals("uid", h["userId"])
+        assertEquals("251225183000123", h["srno"])
+        assertEquals("144", h["channelid"])
+        assertEquals("android", h["x-platform"])
+        assertEquals("plaYtv/7.1.8 (Linux;Android 11) ExoPlayerLib/1.3.1", sdk.userAgent)
+    }
+
+    @Test
+    fun sdkRefusalIsFriendly(): Unit = runBlocking {
+        val fake = Fake()
+        fake.routes[JioConst.PLAYBACK_URL] = 403 to """{"code":3012,"message":"No eligible plans found"}"""
+        suspend fun error(c: JioCredentials): String {
+            val auth = JioAuth(FakeStore(c), "dev", fake.client) { 10_000_000L }
+            return JioSdk(auth, JioApi(auth), "11", "x").liveUrl("144").exceptionOrNull()?.message.orEmpty()
+        }
+        val err = error(fresh.copy(signInV = 2))
+        assertTrue(err, err.startsWith("Subscription required") && err.endsWith("(JioTV error 3012)"))
+        // Tokens from the older sign-in: say what to do about it.
+        assertTrue(error(fresh).contains("sign in again"))
+        // No guide: the blank form, programId 0.
+        assertTrue(fake.seen.last().second.contains("programId=0&showtime=000000&srno=20&"))
+    }
+
+    @Test
+    fun sdkPicksDashWhenTheHlsPathIsDead() {
+        fun parse(s: String) = JioSdk.parsePlay(JioJson.parse(s) as kotlinx.serialization.json.JsonObject, 7)
+        val dead = parse("""{"result":"https://c/Fallback/x.m3u8","mpd":{"result":"https://c/x.mpd?a=1","key":"https://k"}}""")
+        assertEquals(SdkPlay("https://c/x.mpd?a=1", true, "https://k", 7), dead.getOrThrow())
+        val old = parse("""{"result":"https://c/old/Sony_SAB.m3u8","mpd":{"result":"https://c/s.mpd","key":"https://k"}}""")
+        assertTrue(old.getOrThrow().dash)
+        assertTrue(parse("""{"mpd":{"result":"https://c/s.mpd"}}""").isFailure)
+        assertTrue(parse("""{"code":1}""").isFailure)
     }
 }

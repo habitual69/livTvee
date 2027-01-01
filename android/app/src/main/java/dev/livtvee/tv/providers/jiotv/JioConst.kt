@@ -13,8 +13,14 @@ object JioConst {
 
     const val SEND_OTP_URL = "https://jiotvapi.media.jio.com/userservice/apis/v1/loginotp/send"
     const val VERIFY_OTP_V1_URL = "https://jiotvapi.media.jio.com/userservice/apis/v1/loginotp/verify"
+
+    /** The sign-in the JioTV app uses; [VERIFY_OTP_V1_URL] is the fallback. */
+    const val VERIFY_OTP_V2_URL = "https://jiotvapi.media.jio.com/userservice/apis/v2/loginotp/verify"
     const val EXPIRE_ALL_USERS_URL = "https://auth.media.jio.com/tokenservice/apis/v2/expireallusers"
     const val REFRESH_ACCESS_TOKEN_URL = "https://auth.media.jio.com/tokenservice/apis/v1/refreshtoken?langId=6"
+
+    /** The JioTV app's token refresh, tried when [REFRESH_ACCESS_TOKEN_URL] is refused. */
+    const val REFRESH_ACCESS_TOKEN_V2_URL = "https://auth.media.jio.com/tokenservice/apis/v2/refreshtoken"
     const val REFRESH_SSO_TOKEN_URL = "https://tv.media.jio.com/apis/v2.0/loginotp/refresh?langId=6"
     const val LOGOUT_URL = "https://auth.media.jio.com/tokenservice/apis/v1/logout?langId=6"
     const val BEGIN_SESSION_URL = "https://tv.media.jio.com/apis/v3.0/beginsession/begin?langId=6"
@@ -24,6 +30,10 @@ object JioConst {
     const val CHANNELS_DEFAULT_URL =
         "https://jiotvapi.cdn.jio.com/apis/v3.1/getMobileChannelList/get/?langId=6&os=android&devicetype=phone&usertype=JIO&version=404"
     const val PLAYBACK_URL = "https://jiotvapi.media.jio.com/playback/apis/v1.1/geturl?langId=6"
+
+    /** The JioTV app's own stream request, and the app version it was read from (7.1.0). */
+    const val PLAYBACK_OFFICIAL_URL = "https://jiotvapi.media.jio.com/playback/apis/v1/geturl?langId=6"
+    const val OFFICIAL_VERSION_CODE = "315"
     const val EPG_URL_PRIMARY =
         "https://jiotvapi.cdn.jio.com/apis/v1.3/getepg/get?offset={offset}&channel_id={channel_id}&langId=6"
     const val EPG_URL_FALLBACK =
@@ -48,6 +58,27 @@ object JioConst {
         18 -> "Shopping"
         19 -> "JioDarshan"
         else -> "Other"
+    }
+
+    /** ISO 639 code of a channel's language, to pick its own audio track first. */
+    fun languageCode(id: Int): String? = when (id) {
+        1 -> "hi"
+        2 -> "mr"
+        3 -> "pa"
+        4 -> "ur"
+        5 -> "bn"
+        6 -> "en"
+        7 -> "ml"
+        8 -> "ta"
+        9 -> "gu"
+        10 -> "or"
+        11 -> "te"
+        12 -> "bho"
+        13 -> "kn"
+        14 -> "as"
+        15 -> "ne"
+        16 -> "fr"
+        else -> null
     }
 
     fun languageName(id: Int): String = when (id) {

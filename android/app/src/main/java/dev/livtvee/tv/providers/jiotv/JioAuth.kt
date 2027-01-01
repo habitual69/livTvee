@@ -1,6 +1,7 @@
 package dev.livtvee.tv.providers.jiotv
 
 import dev.livtvee.tv.core.Http
+import dev.livtvee.tv.core.DebugLog
 import dev.livtvee.tv.core.JioCredentials
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -64,6 +65,9 @@ internal data class PendingDeviceLimit(
     val uid: String,
 )
 
+/** The playback error for JioTV's "no eligible plans" reply. */
+const val SUBSCRIPTION_REQUIRED_MSG = "Subscription required: This channel needs a JioTV premium plan, and the number you signed in with doesn't have one."
+
 const val SESSION_ENDED_MSG =
     "You were signed out of JioTV because your account was used on another device. Sign in again to keep watching."
 
@@ -80,12 +84,40 @@ fun isSessionRejection(status: Int, body: String): Boolean = when (status) {
     else -> false
 }
 
+/** The address is gone or its server is failing, so the older one is worth a try. */
+internal fun isMissingOrDown(status: Int) = status == 404 || status == 405 || status == 410 || status >= 500
+
 /** ": <text>" for a short plain-text response body; nothing for HTML/XML pages or empty bodies. */
 internal fun shortErrorBody(body: String): String {
     val text = body.trim()
     if (text.isEmpty() || text.startsWith('<') || text.contains("<html") || text.contains("<!DOCTYPE")) return ""
     val short = text.codePoints().limit(140).toArray().let { String(it, 0, it.size) }
     return ": $short"
+}
+
+/**
+ * A plain sentence for a failed sign-in call ([sending]: sending the code, else checking it),
+ * never the raw reply: JioTV answers with JSON like `{"code":1002,"message":"Please login with a
+ * Jio phone number"}`, or an HTML page when it is down.
+ */
+internal fun signInError(sending: Boolean, status: Int, body: String): String {
+    val v = runCatching { JioJson.parse(body) }.getOrNull() as? JsonObject
+    val code = (v?.get("code") as? JsonPrimitive)?.content?.trim()
+    val msg = JioJson.str(v?.get("message"))?.trim().orEmpty()
+    val low = msg.lowercase()
+    return when {
+        code == "1002" || "jio phone" in low || "jio number" in low ->
+            "JioTV only signs in Jio mobile numbers, not JioFiber landlines or other networks."
+        status == 429 -> "Too many tries. Wait a few minutes, then try again."
+        status in 500..599 -> "JioTV's sign-in isn't responding right now (error $status). Try again in a minute."
+        !sending && ("otp" in low || "invalid" in low || "incorrect" in low || "expired" in low) ->
+            "That code is wrong or has expired. Check the SMS, or send a new code."
+        msg.isNotEmpty() && !msg.startsWith('<') ->
+            msg.take(140).replaceFirstChar { it.uppercase() }.let { if (it.endsWith('.')) it else "$it." }
+        !sending && status in 400..401 -> "That code is wrong or has expired. Check the SMS, or send a new code."
+        sending -> "Couldn't send the code (error $status). Try again."
+        else -> "Couldn't check the code (error $status). Try again."
+    }
 }
 
 /** A plain sentence for a failed playback API call; never a raw HTML body. */
@@ -95,7 +127,7 @@ internal fun formatPlaybackApiError(status: Int, body: String): String {
         val code = (v["code"] as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull
         val msg = JioJson.str(v["message"]) ?: ""
         if (code == 3012L || msg.lowercase().contains("no eligible plans")) {
-            return "Subscription required: This JioTV channel is not included in your active Jio plan."
+            return SUBSCRIPTION_REQUIRED_MSG
         }
         if (msg.isNotEmpty()) return "JioTV playback unavailable ($status): $msg"
     }
@@ -106,6 +138,13 @@ internal fun formatPlaybackApiError(status: Int, body: String): String {
         429 -> "JioTV is limiting requests right now. Wait a moment and try again."
         else -> "JioTV couldn't start this channel (error $status)${shortErrorBody(body)}"
     }
+}
+
+/** " (3012: No eligible plans)" from a refused JioTV reply, for the debug log. */
+internal fun jioCode(r: JioResponse): String {
+    if (r.ok) return ""
+    val v = runCatching { JioJson.parse(r.body) }.getOrNull() as? JsonObject ?: return " (no JSON)"
+    return " (${(v["code"] as? JsonPrimitive)?.content}: ${JioJson.str(v["message"]).orEmpty().take(120)})"
 }
 
 internal class JioResponse(val code: Int, val body: String, val setCookies: List<String>) {
@@ -139,6 +178,9 @@ class JioAuth(
     private val store: JioTokenStore,
     deviceId: String,
     client: OkHttpClient = Http.client,
+    /** The device names this TV signs in with. */
+    private val deviceName: String = "SM-G930F",
+    private val productName: String = "SM-G930F",
     private val clockMs: () -> Long = System::currentTimeMillis,
 ) {
     internal val http: OkHttpClient = client.newBuilder().callTimeout(30, TimeUnit.SECONDS).build()
@@ -218,10 +260,13 @@ class JioAuth(
         val body = buildJsonObject { put("number", formatPhoneB64(phone)) }
         val req = request(JioConst.SEND_OTP_URL, loginHeaders(deviceId)).post(jsonBody(body)).build()
         val resp = http.jioCall(req, "Couldn't send the OTP").getOrElse { return Result.failure(it) }
+        // Mobile numbers start with 6 to 9; landline numbers can too.
+        val kind = if (phone.firstOrNull() in '1'..'5') "landline" else "mobile or landline"
+        DebugLog.add("send code ($kind number) -> ${resp.code}${jioCode(resp)}")
         return if (resp.ok) {
             Result.success(Unit)
         } else {
-            Result.failure(JioException("Send OTP failed (${resp.code})${shortErrorBody(resp.body)}"))
+            Result.failure(JioException(signInError(true, resp.code, resp.body)))
         }
     }
 
@@ -232,18 +277,26 @@ class JioAuth(
             put("number", formatPhoneB64(phone))
             put("otp", otp.trim())
             putJsonObject("deviceInfo") {
-                put("consumptionDeviceName", "SM-G930F")
+                put("consumptionDeviceName", deviceName)
                 putJsonObject("info") {
                     put("type", "android")
-                    putJsonObject("platform") { put("name", "SM-G930F") }
+                    putJsonObject("platform") { put("name", productName) }
                     put("androidId", deviceId)
                 }
             }
         }
-        val req = request(JioConst.VERIFY_OTP_V1_URL, loginHeaders(deviceId)).post(jsonBody(payload)).build()
-        val resp = http.jioCall(req, "Couldn't check the OTP").getOrElse { return Result.failure(it) }
+        // v2 is what the JioTV app sends; v1 only when v2 is missing or down (a wrong code isn't retried).
+        suspend fun verify(url: String) =
+            http.jioCall(request(url, loginHeaders(deviceId)).post(jsonBody(payload)).build(), "Couldn't check the OTP")
+        var resp = verify(JioConst.VERIFY_OTP_V2_URL).getOrElse { return Result.failure(it) }
+        var signInV = 2
+        if (isMissingOrDown(resp.code)) {
+            resp = verify(JioConst.VERIFY_OTP_V1_URL).getOrElse { return Result.failure(it) }
+            signInV = 1
+        }
+        DebugLog.add("sign-in v$signInV -> ${resp.code}${jioCode(resp)}")
         if (!resp.ok) {
-            return Result.failure(JioException("Verify OTP failed (${resp.code})${shortErrorBody(resp.body)}"))
+            return Result.failure(JioException(signInError(false, resp.code, resp.body)))
         }
         val root = runCatching { JioJson.parse(resp.body) }.getOrNull() as? JsonObject
             ?: return Result.failure(JioException("JioTV sent an unreadable reply to the OTP."))
@@ -279,7 +332,9 @@ class JioAuth(
             deviceId = deviceId,
             lastTokenRefreshTs = now,
             lastSsoRefreshTs = now,
+            signInV = signInV,
         )
+        DebugLog.add("account type: ${accountType(authToken) ?: "unknown"}")
         persist(creds).getOrElse { return Result.failure(it) }
         beginSession()
         return Result.success(VerifyOtpOutcome.Success(creds))
@@ -328,7 +383,9 @@ class JioAuth(
             deviceId = deviceId,
             lastTokenRefreshTs = now,
             lastSsoRefreshTs = now,
+            signInV = 2, // the tokens come from v2/expireallusers
         )
+        DebugLog.add("signed out other devices; account type: ${accountType(accessToken) ?: "unknown"}")
         persist(creds).getOrElse { return Result.failure(it) }
         beginSession()
         return Result.success(creds)
@@ -359,10 +416,13 @@ class JioAuth(
         return cleared.recoverCatching { throw JioException("Couldn't remove the JioTV sign-in from this device.", it) }
     }
 
-    /** Refresh the access and SSO tokens when they are about to expire. Never fails. */
+    /**
+     * Refresh the access and SSO tokens when they are about to expire. Never fails. Does nothing
+     * for a v2 sign-in: as the JioTV app does, those are renewed only when JioTV answers 419.
+     */
     suspend fun ensureFreshTokens() = ensureLock.withLock {
         val creds = state.value
-        if (!creds.isLoggedIn) return@withLock
+        if (!creds.isLoggedIn || creds.signInV >= 2) return@withLock
         val now = nowSec()
         val needAccess = creds.refreshToken.isNotEmpty() &&
             (jwtExp(creds.accessToken)?.let { it <= now + 60 } ?: (now - creds.lastTokenRefreshTs >= 6000))
@@ -380,21 +440,33 @@ class JioAuth(
             // Another call refreshed while this one waited: that already proved the session works.
             if (creds.lastTokenRefreshTs >= started) return@withLock Result.success(Unit)
 
-            val headers = mapOf(
-                "devicetype" to "phone",
-                "versionCode" to JioConst.VERSION_CODE,
-                "os" to "android",
-                "user-agent" to JioConst.USER_AGENT_OKHTTP,
-                "accessToken" to creds.accessToken,
-            ).filterValues { JioPlayback.isHeaderSafe(it) }
             val body = buildJsonObject {
                 put("appName", JioConst.APP_NAME)
                 put("deviceId", creds.deviceId)
                 put("refreshToken", creds.refreshToken)
             }
-            val req = request(JioConst.REFRESH_ACCESS_TOKEN_URL, headers).post(jsonBody(body, JSON_UTF8)).build()
-            val resp = http.jioCall(req, "Couldn't renew the JioTV sign-in")
-                .getOrElse { return@withLock Result.failure(it) }
+            suspend fun send(v2: Boolean): Result<JioResponse> {
+                val headers = buildMap {
+                    put("devicetype", "phone")
+                    put("versionCode", JioConst.VERSION_CODE)
+                    put("os", "android")
+                    put("user-agent", JioConst.USER_AGENT_OKHTTP)
+                    put("accesstoken", creds.accessToken)
+                    if (v2) put("uniqueId", creds.uniqueId)
+                }.filterValues { JioPlayback.isHeaderSafe(it) }
+                val url = if (v2) JioConst.REFRESH_ACCESS_TOKEN_V2_URL else JioConst.REFRESH_ACCESS_TOKEN_URL
+                val req = request(url, headers).post(jsonBody(body, if (v2) "application/json" else JSON_UTF8)).build()
+                return http.jioCall(req, "Couldn't renew the JioTV sign-in")
+            }
+            // Tokens from a v2 sign-in are renewed through v2, as the JioTV app does; older ones through
+            // v1, as always. The other one is a fallback of which only success counts: whether the
+            // session is gone is judged by the first reply.
+            val v2First = creds.signInV >= 2
+            var resp = send(v2First).getOrElse { return@withLock Result.failure(it) }
+            DebugLog.add("token refresh ${if (v2First) "v2" else "v1"} -> ${resp.code}${jioCode(resp)}")
+            if (if (v2First) isMissingOrDown(resp.code) else !resp.ok) {
+                send(!v2First).getOrNull()?.takeIf { it.ok }?.let { resp = it }
+            }
             if (!resp.ok) {
                 // Only if the token JioTV refused is still ours (not replaced by a parallel refresh).
                 val stillCurrent = state.value.refreshToken == creds.refreshToken
@@ -462,6 +534,24 @@ class JioAuth(
 
     internal companion object {
         const val JSON_UTF8 = "application/json; charset=utf-8"
+
+        /**
+         * The 10 digits of a typed Jio mobile or JioFiber landline number: without a leading 0 or
+         * country code. A number starting with 91 keeps an 11th digit until the 12th shows that
+         * the 91 was the country code.
+         */
+        fun phoneDigits(typed: String): String {
+            val d = typed.filter { it in '0'..'9' }.trimStart('0')
+            return if (d.startsWith("91") && d.length >= 12) d.drop(2).take(10) else d.take(if (d.startsWith("91")) 11 else 10)
+        }
+
+        /** `userType` in an access token ("jio", "nonjio"…), as the JioTV app reads it. */
+        fun accountType(token: String): String? {
+            val payload = token.split('.').getOrNull(1)?.decodeBase64()?.utf8() ?: return null
+            fun find(v: JsonObject): String? =
+                JioJson.str(v["userType"]) ?: v.values.firstNotNullOfOrNull { (it as? JsonObject)?.let(::find) }
+            return (runCatching { JioJson.parse(payload) }.getOrNull() as? JsonObject)?.let(::find)
+        }
 
         /** Base64 of the phone number; 10 bare digits become +91 numbers. */
         fun formatPhoneB64(phone: String): String {

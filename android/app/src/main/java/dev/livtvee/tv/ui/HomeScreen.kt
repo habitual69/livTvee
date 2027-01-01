@@ -57,6 +57,7 @@ import dev.livtvee.tv.app.AppViewModel
 import dev.livtvee.tv.app.AppViewModel.Page
 import dev.livtvee.tv.core.Channel
 import dev.livtvee.tv.core.EpgProgram
+import dev.livtvee.tv.core.Genres
 import dev.livtvee.tv.core.Provider
 import dev.livtvee.tv.ui.components.ActivityIndicator
 import dev.livtvee.tv.ui.components.AutoFocus
@@ -80,7 +81,7 @@ import java.util.Date
 private val timeFmt: DateFormat = DateFormat.getTimeInstance(DateFormat.SHORT)
 private fun hhmm(ms: Long) = timeFmt.format(Date(ms))
 
-/** Discover: a featured channel filling most of the screen, Up Next, then a row per source. */
+/** Discover: a featured channel filling most of the screen, Up Next, a row per genre, then a row per source. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(vm: AppViewModel) {
@@ -91,11 +92,20 @@ fun HomeScreen(vm: AppViewModel) {
 
     val recent = remember(sources, settings.recent) { vm.channelsById(settings.recent).take(12) }
     val hero = current ?: recent.firstOrNull() ?: sources.samsung.firstOrNull() ?: sources.iptv.firstOrNull()
-    val rows = remember(sources) {
+    // A row per genre, the favourite genres first, mixing every source (in the chosen languages).
+    val genreRows = remember(sources, settings.languages, settings.genres) {
+        val shown = Genres.inLanguages(sources.jio + sources.iptv + sources.samsung, settings.languages)
+        // JioTV first, then channels from this TV's country, then the rest (each kept in its order).
+        val home = vm.homeCountry
+        val rank = { ch: Channel -> if (ch.provider == Provider.JioTv) 0 else if (ch.regionOrLang.equals(home, ignoreCase = true)) 1 else 2 }
+        val byGenre = shown.sortedBy(rank).groupBy { Genres.of(it.group) }
+        Genres.ordered(settings.genres).mapNotNull { g -> byGenre[g]?.takeIf { it.isNotEmpty() }?.let { g to it } }
+    }
+    val rows = remember(sources, settings.languages) {
         listOfNotNull(
-            Triple("JioTV", Page.JioTv, sources.jio).takeIf { it.third.isNotEmpty() },
+            Triple("JioTV", Page.JioTv, Genres.inLanguages(sources.jio, settings.languages)).takeIf { it.third.isNotEmpty() },
             Triple("Samsung TV+", Page.Samsung, sources.samsung).takeIf { it.third.isNotEmpty() },
-            Triple("Free IPTV", Page.Iptv, sources.iptv).takeIf { it.third.isNotEmpty() },
+            Triple("Free IPTV", Page.Iptv, Genres.inLanguages(sources.iptv, settings.languages)).takeIf { it.third.isNotEmpty() },
         )
     }
     val watch = remember { FocusRequester() }
@@ -153,6 +163,28 @@ fun HomeScreen(vm: AppViewModel) {
                     ) {
                         items(recent, key = { "r" + it.id }) { ch ->
                             WideChannelCard(ch, epg[ch.id]?.firstOrNull { it.isLiveAt(nowMs) }, { vm.play(ch) })
+                        }
+                    } }
+                }
+            }
+        }
+        genreRows.forEach { (genre, list) ->
+            item(key = "genre:$genre") {
+                Column(verticalArrangement = Arrangement.spacedBy(Tok.SpS)) {
+                    SectionHeader(genre, "${list.size} channels")
+                    CompositionLocalProvider(LocalBringIntoViewSpec provides pivot) { LazyRow(
+                        contentPadding = PaddingValues(horizontal = Tok.SafeH, vertical = Tok.SpM),
+                        horizontalArrangement = Arrangement.spacedBy(Tok.SpXl),
+                    ) {
+                        items(list.take(16), key = { "g$genre" + it.id }) { ch ->
+                            ChannelCard(
+                                channel = ch,
+                                subtitle = epg[ch.id]?.firstOrNull { it.isLiveAt(nowMs) }?.title,
+                                onClick = { vm.play(ch) },
+                                onLongClick = { vm.toggleFavorite(ch) },
+                                favorite = ch.id in settings.favorites,
+                                focusKey = "$genre:${ch.id}",
+                            )
                         }
                     } }
                 }

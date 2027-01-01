@@ -98,9 +98,14 @@ import dev.livtvee.tv.ui.HomeScreen
 import dev.livtvee.tv.ui.SearchPage
 import dev.livtvee.tv.ui.SettingsPage
 import dev.livtvee.tv.ui.components.AppButton
+import dev.livtvee.tv.ui.components.hudButtonColors
+import androidx.activity.compose.LocalActivity
+import androidx.compose.ui.window.Dialog
+import androidx.tv.material3.Button
 import dev.livtvee.tv.ui.components.TextFocus
 import dev.livtvee.tv.ui.components.tryFocus
 import dev.livtvee.tv.ui.player.PlayerScreen
+import dev.livtvee.tv.ui.PreferencesScreen
 import dev.livtvee.tv.ui.theme.LivTveeTheme
 import dev.livtvee.tv.ui.theme.Tok
 import dev.livtvee.tv.ui.theme.motionMs
@@ -147,6 +152,7 @@ private fun App(vm: AppViewModel) {
     val notice by vm.notice.collectAsStateWithLifecycle()
     val digits by vm.digits.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val prefsOpen by vm.prefsOpen.collectAsStateWithLifecycle()
 
     // Ask for notifications when the first reminder is set (Android 13+), so reminders
     // still arrive while the app is closed.
@@ -170,8 +176,12 @@ private fun App(vm: AppViewModel) {
     ) {
         // The browsing screen stays alive under the player, so closing the player returns to the
         // same page, scroll position, filters and focused card.
-        Shell(vm, page, playerOpen)
-        if (playerOpen) PlayerScreen(vm)
+        if (prefsOpen) {
+            PreferencesScreen(vm)
+        } else {
+            Shell(vm, page, playerOpen)
+            if (playerOpen) PlayerScreen(vm)
+        }
 
         if (digits.isNotEmpty()) {
             Text(
@@ -207,6 +217,10 @@ private fun Shell(vm: AppViewModel, page: Page, playerOpen: Boolean) {
     BackHandler(enabled = !playerOpen && (!menuFocused || page != Page.Home)) {
         if (!menuFocused) current.tryFocus() else vm.open(Page.Home)
     }
+    // Back on Home's sidebar would leave the app: ask first.
+    var confirmExit by remember { mutableStateOf(false) }
+    BackHandler(enabled = !playerOpen && menuFocused && page == Page.Home) { confirmExit = true }
+    if (confirmExit) ExitDialog(onDismiss = { confirmExit = false })
     // Each page keeps its own scroll position and filters, and remembers its focused card.
     val pages = rememberSaveableStateHolder()
     val memories = remember { HashMap<Page, FocusMemory>() }
@@ -405,6 +419,31 @@ private fun NoticeCard(n: AppViewModel.Notice, vm: AppViewModel, modifier: Modif
                     action()
                 }, Modifier.focusRequester(button))
                 AppButton("Dismiss", vm::dismissNotice)
+            }
+        }
+    }
+}
+
+/** "Leave livTvee?" with Cancel focused, so a stray Back press doesn't close the app. */
+@Composable
+private fun ExitDialog(onDismiss: () -> Unit) {
+    val activity = LocalActivity.current
+    val cancel = remember { FocusRequester() }
+    LaunchedEffect(Unit) { cancel.tryFocus() }
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .width(420.dp)
+                .clip(RoundedCornerShape(Tok.RL + 6.dp))
+                .background(Tok.Popover)
+                .padding(Tok.Sp2xl),
+            verticalArrangement = Arrangement.spacedBy(Tok.SpL),
+        ) {
+            Text("Leave livTvee?", style = MaterialTheme.typography.headlineSmall, color = Tok.Text)
+            Text("You can come back to it from the TV's home screen.", style = MaterialTheme.typography.bodyMedium, color = Tok.Text2)
+            Row(horizontalArrangement = Arrangement.spacedBy(Tok.SpM)) {
+                Button(onClick = onDismiss, modifier = Modifier.focusRequester(cancel), colors = hudButtonColors()) { Text("Cancel") }
+                Button(onClick = { activity?.finish() }, colors = hudButtonColors()) { Text("Exit") }
             }
         }
     }

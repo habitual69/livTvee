@@ -108,6 +108,9 @@ pub struct JioCredentials {
     pub device_id: String,
     pub last_token_refresh_ts: i64,
     pub last_sso_refresh_ts: i64,
+    /// Which JioTV sign-in gave these tokens: 2 is the JioTV app's own, less is the older one.
+    #[serde(default)]
+    pub sign_in_v: u8,
 }
 
 impl JioCredentials {

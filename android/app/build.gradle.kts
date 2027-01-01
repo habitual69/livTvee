@@ -18,6 +18,13 @@ val keystoreProps = Properties().apply {
     val f = rootProject.file("keystore.properties")
     if (f.exists()) f.inputStream().use(::load)
 }
+
+// Test builds only: the pre-filled link of the Google Form they send their log to (LogUpload.kt).
+val logForm: String = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use(::load)
+}.getProperty("livtvee.logForm", "")
+
 fun signingValue(env: String, prop: String): String? =
     System.getenv(env)?.takeIf { it.isNotBlank() } ?: keystoreProps.getProperty(prop)
 
@@ -33,6 +40,7 @@ android {
         targetSdk = 37
         versionCode = appVersionCode
         versionName = appVersion
+        buildConfigField("String", "LOG_FORM", "\"\"")
     }
 
     signingConfigs {
@@ -56,6 +64,7 @@ android {
         }
         debug {
             applicationIdSuffix = ".debug"
+            buildConfigField("String", "LOG_FORM", "\"$logForm\"")
         }
     }
 

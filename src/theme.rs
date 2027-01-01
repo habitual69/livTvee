@@ -962,6 +962,13 @@ pub fn draw_shadcn_badge(ui: &mut Ui, text: &str, color: Color32) {
     alloc_micro_pill(ui, text, bg, color, 0.0, 7.0);
 }
 
+/// JioTV channels outside the base plan. Shown to everyone: whether the plan has them is known only
+/// on playing.
+pub fn draw_premium_badge(ui: &mut Ui) {
+    let bg = Color32::from_rgba_unmultiplied(16, 20, 30, 218);
+    alloc_micro_pill(ui, "PREMIUM", bg, AMBER, 0.0, 7.0);
+}
+
 pub fn draw_progress_bar(ui: &mut Ui, width: f32, height: f32, progress: f32, fill: Color32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
     let p = ui.painter();

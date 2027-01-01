@@ -114,17 +114,25 @@ fun HdBadge() = MicroPill("HD", Color(0xDA0C2A22), Tok.Green)
 @Composable
 fun DrmBadge() = MicroPill("DRM", Color(0xD7372F12), Tok.Amber)
 
+/** JioTV channels outside the base plan. Shown to everyone: whether the plan has them is known only on playing. */
+@Composable
+fun PremiumBadge() = MicroPill("PREMIUM", Color(0xDA10141E), Tok.Amber)
+
+@Composable
+fun NotInPlanBadge() = MicroPill("NOT IN YOUR PLAN", Color(0xDA10141E), Tok.Amber)
+
 @Composable
 fun LiveBadge() = MicroPill("LIVE", Tok.LiveRed, Color.White) {
     Box(Modifier.size(5.dp).clip(CircleShape).background(Color.White))
 }
 
-/** The badges a channel shows: flag (Samsung), then HD or DRM. */
+/** The badges a channel shows: flag (Samsung), HD or DRM, then premium or not in your plan (JioTV). */
 @Composable
 fun ChannelBadges(ch: Channel, modifier: Modifier = Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
         if (ch.provider == Provider.SamsungTvPlus) FlagBadge(ch.regionOrLang)
         if (ch.isHd) HdBadge() else if (ch.isDrm) DrmBadge()
+        if (ch.notInPlan) NotInPlanBadge() else if (ch.requiresSubscription) PremiumBadge()
     }
 }
 
