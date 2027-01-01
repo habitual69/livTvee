@@ -1,5 +1,6 @@
-// Points every download card at the latest release's files and marks the one for this computer.
-// Without script (or if GitHub's API is out of reach) the links stay on v0.1.0, which works.
+// Marks the download for this computer and fills in the latest version number and file sizes.
+// The links work without this: they point at releases/latest/download/livtvee-<platform>.<ext>,
+// fixed-name copies every release carries, so GitHub always serves the newest files.
 const REPO = 'habitual69/livTvee';
 const cards = [...document.querySelectorAll('.dl-row[data-asset]')];
 
@@ -38,4 +39,4 @@ try {
     const link = document.querySelector('[data-release-link]');
     if (link && rel.html_url) link.href = rel.html_url;
   }
-} catch { /* keep the v0.1.0 links */ }
+} catch { /* the latest-release links still work */ }
