@@ -6,6 +6,38 @@ All notable changes to livTvee are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2027-01-01
+
+### Added
+
+- Android TV: a first-run setup that asks which languages you watch, which Samsung TV+ regions to
+  list and which kinds of channel you like. Each step can be skipped, and Settings → Home →
+  "Languages, regions and genres" opens it again.
+  - JioTV and free channels are listed only in the chosen languages. Free channels use the
+    languages iptv-org lists for them.
+  - Samsung TV+ shows only the chosen regions' channels, your own country's first.
+  - Discover gains a row per genre in your order, mixing every source.
+- Android TV: JioFiber plan channels play. When JioTV says a channel isn't in the plan, the app
+  asks again the way the JioTV player SDK does, naming the programme on now.
+- Android TV: leaving the app asks "Leave livTvee?" with Cancel and Exit.
+- Desktop: JioTV streams are also requested the way the JioTV player SDK does, and channels
+  outside the base plan show a PREMIUM badge.
+
+### Changed
+
+- Android TV: Up and Down change channel straight away, even while the player's controls show.
+- Android TV: JioTV channels your plan refuses are labelled NOT IN YOUR PLAN, with a plain message
+  in the player. Samsung TV+ channels refused outside their region say they are geo-restricted.
+- Android TV: search lists other regions' Samsung TV+ channels last.
+- Desktop: the sign-in screen asks for the Jio mobile number, ignores a pasted +91 or a leading 0,
+  and says JioFiber landline numbers don't work.
+- The website's download buttons always point at the newest release.
+
+### Fixed
+
+- Android TV: the player's buffer is capped to the memory the TV gives the app, so HD channels no
+  longer run out of memory on TVs with little of it.
+
 ## [0.2.1] - 2026-12-22
 
 ### Added
@@ -67,7 +99,8 @@ All notable changes to livTvee are recorded here. The format follows
 - Settings and credentials are saved atomically. An unreadable settings file is kept as
   `settings.corrupt-<time>.json` instead of being overwritten.
 
-[Unreleased]: ../../compare/v0.2.1...HEAD
+[Unreleased]: ../../compare/v0.3.0...HEAD
+[0.3.0]: ../../compare/v0.2.1...v0.3.0
 [0.2.1]: ../../compare/v0.2.0...v0.2.1
 [0.2.0]: ../../compare/v0.1.0...v0.2.0
 [0.1.0]: ../../releases/tag/v0.1.0
