@@ -99,8 +99,7 @@ import dev.livtvee.tv.ui.SearchPage
 import dev.livtvee.tv.ui.SettingsPage
 import dev.livtvee.tv.ui.components.AppButton
 import dev.livtvee.tv.ui.components.hudButtonColors
-import android.app.Activity
-import androidx.compose.ui.platform.LocalContext
+import androidx.activity.compose.LocalActivity
 import androidx.compose.ui.window.Dialog
 import androidx.tv.material3.Button
 import dev.livtvee.tv.ui.components.TextFocus
@@ -428,7 +427,7 @@ private fun NoticeCard(n: AppViewModel.Notice, vm: AppViewModel, modifier: Modif
 /** "Leave livTvee?" with Cancel focused, so a stray Back press doesn't close the app. */
 @Composable
 private fun ExitDialog(onDismiss: () -> Unit) {
-    val activity = LocalContext.current as? Activity
+    val activity = LocalActivity.current
     val cancel = remember { FocusRequester() }
     LaunchedEffect(Unit) { cancel.tryFocus() }
     Dialog(onDismissRequest = onDismiss) {
