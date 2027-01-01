@@ -6,7 +6,7 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::sync::Mutex;
@@ -22,9 +22,19 @@ pub const VERSION_CODE: &str = "424";
 const SEND_OTP_URL: &str = "https://jiotvapi.media.jio.com/userservice/apis/v1/loginotp/send";
 const VERIFY_OTP_V1_URL: &str =
     "https://jiotvapi.media.jio.com/userservice/apis/v1/loginotp/verify";
+/// The sign-in the JioTV app uses; v1 is the fallback.
+const VERIFY_OTP_V2_URL: &str =
+    "https://jiotvapi.media.jio.com/userservice/apis/v2/loginotp/verify";
 const EXPIRE_ALL_USERS_URL: &str = "https://auth.media.jio.com/tokenservice/apis/v2/expireallusers";
 const REFRESH_ACCESS_TOKEN_URL: &str =
     "https://auth.media.jio.com/tokenservice/apis/v1/refreshtoken?langId=6";
+/// The JioTV app's token refresh, tried when v1 is refused.
+const REFRESH_ACCESS_TOKEN_V2_URL: &str =
+    "https://auth.media.jio.com/tokenservice/apis/v2/refreshtoken";
+/// The JioTV player's User-Agent (Android version as in our other headers).
+pub const USER_AGENT_SDK: &str = "plaYtv/7.1.8 (Linux;Android 13) ExoPlayerLib/1.3.1";
+const SDK_OS_VERSION: &str = "13";
+const SDK_DEVICE_MODEL: &str = "samsung SM-G930F";
 const REFRESH_SSO_TOKEN_URL: &str = "https://tv.media.jio.com/apis/v2.0/loginotp/refresh?langId=6";
 const LOGOUT_URL: &str = "https://auth.media.jio.com/tokenservice/apis/v1/logout?langId=6";
 const BEGIN_SESSION_URL: &str = "https://tv.media.jio.com/apis/v3.0/beginsession/begin?langId=6";
@@ -32,6 +42,10 @@ const BEGIN_SESSION_URL: &str = "https://tv.media.jio.com/apis/v3.0/beginsession
 const CHANNELS_AUTH_URL: &str = "https://jiotv.data.cdn.jio.com/apis/v3.1/getMobileChannelList/get/?os=android&devicetype=phone&usertype=tvYR7NSNn7rymo3F";
 const CHANNELS_DEFAULT_URL: &str = "https://jiotvapi.cdn.jio.com/apis/v3.1/getMobileChannelList/get/?langId=6&os=android&devicetype=phone&usertype=JIO&version=404";
 const PLAYBACK_URL: &str = "https://jiotvapi.media.jio.com/playback/apis/v1.1/geturl?langId=6";
+/// The JioTV app's own stream request, and the app version it was read from (7.1.0).
+const PLAYBACK_OFFICIAL_URL: &str =
+    "https://jiotvapi.media.jio.com/playback/apis/v1/geturl?langId=6";
+const OFFICIAL_VERSION_CODE: &str = "315";
 const EPG_URL_PRIMARY: &str =
     "https://jiotvapi.cdn.jio.com/apis/v1.3/getepg/get?offset={offset}&channel_id={channel_id}&langId=6";
 const EPG_URL_FALLBACK: &str =
@@ -132,6 +146,9 @@ pub struct JioLiveResult {
     pub is_drm: bool,
     pub algo_name: String,
     pub hdnea: String,
+    /// Play the Widevine stream even though there is a healthy-looking HLS one: the JioTV app's
+    /// own choice, or the CDN refused the HLS one.
+    pub prefer_mpd: bool,
 }
 
 impl JioLiveResult {
@@ -163,14 +180,14 @@ impl JioLiveResult {
         String::new()
     }
 
-    /// Mirrors Vistaar's `parsePlay` check: Star/Sony/timesplay DRM streams and
+    /// Mirrors the player SDK's play-reply check: Star/Sony/timesplay DRM streams and
     /// `/Fallback/` or non-`/bpk-tv/` HLS paths when a DASH/Widevine MPD exists.
     pub fn should_prefer_dash(&self) -> bool {
         let mpd_url = self.select_best_mpd(Quality::Auto);
         if mpd_url.is_empty() {
             return false;
         }
-        if self.is_drm {
+        if self.is_drm || (self.prefer_mpd && !self.license_url.is_empty()) {
             return true;
         }
         if !self.license_url.is_empty() {
@@ -199,6 +216,12 @@ pub struct JioTvClient {
     /// One token refresh at a time: two parallel refreshes with the same refresh token could make
     /// JioTV reject the second one, which would look like a revoked session.
     refresh_lock: Arc<Mutex<()>>,
+    /// Channels whose stream came from the player SDK request (see `sdk_live_url`), with the srno of
+    /// the programme it named: the proxy then sends the SDK headers for them.
+    sdk_streams: Arc<std::sync::Mutex<HashMap<String, i64>>>,
+    /// The JioTV CDN's cookies, name to value, replayed on SDK-way requests.
+    sdk_cookies: Arc<std::sync::Mutex<HashMap<String, String>>>,
+    sdk_session_begun: Arc<AtomicBool>,
 }
 
 /// Result of asking JioTV whether this device's session is still valid.
@@ -237,6 +260,11 @@ pub fn is_session_rejection(status: u16, body: &str) -> bool {
     }
 }
 
+/// The address is gone or its server is failing, so the older one is worth a try.
+fn is_missing_or_down(status: u16) -> bool {
+    matches!(status, 404 | 405 | 410) || status >= 500
+}
+
 impl JioTvClient {
     pub fn new(http: Client, store: Arc<AppStore>) -> Self {
         let creds = store.load_credentials();
@@ -248,6 +276,9 @@ impl JioTvClient {
             drm_known_ids: known_drm_channel_ids(),
             session_revoked: Arc::new(AtomicBool::new(false)),
             refresh_lock: Arc::new(Mutex::new(())),
+            sdk_streams: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            sdk_cookies: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            sdk_session_begun: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -355,10 +386,7 @@ impl JioTvClient {
         } else {
             let status = resp.status();
             let text = resp.text().await.unwrap_or_default();
-            Err(format!(
-                "Send OTP failed ({status}){}",
-                short_error_body(&text)
-            ))
+            Err(sign_in_error(true, status.as_u16(), &text))
         }
     }
 
@@ -380,22 +408,31 @@ impl JioTvClient {
             }
         });
 
-        let resp = self
-            .http
-            .post(VERIFY_OTP_V1_URL)
-            .headers(Self::login_headers(&device_id))
-            .json(&payload)
-            .send()
-            .await
-            .map_err(|e| format!("Verify OTP network error: {e}"))?;
+        // v2 is what the JioTV app sends; v1 only when v2 is missing or down (a wrong code isn't retried).
+        let mut resp = None;
+        let mut sign_in_v = 0;
+        for (url, v) in [(VERIFY_OTP_V2_URL, 2), (VERIFY_OTP_V1_URL, 1)] {
+            let r = self
+                .http
+                .post(url)
+                .headers(Self::login_headers(&device_id))
+                .json(&payload)
+                .send()
+                .await
+                .map_err(|e| format!("Verify OTP network error: {e}"))?;
+            let code = r.status().as_u16();
+            resp = Some(r);
+            sign_in_v = v;
+            if !is_missing_or_down(code) {
+                break;
+            }
+        }
+        let resp = resp.expect("the loop sends at least once");
 
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
         if !status.is_success() {
-            return Err(format!(
-                "Verify OTP failed ({status}){}",
-                short_error_body(&text)
-            ));
+            return Err(sign_in_error(false, status.as_u16(), &text));
         }
 
         let root: Value =
@@ -486,6 +523,7 @@ impl JioTvClient {
             device_id,
             last_token_refresh_ts: now,
             last_sso_refresh_ts: now,
+            sign_in_v,
         };
         self.store.save_credentials(&creds)?;
         *self.creds.lock().await = creds.clone();
@@ -566,6 +604,7 @@ impl JioTvClient {
             device_id,
             last_token_refresh_ts: now,
             last_sso_refresh_ts: now,
+            sign_in_v: 2, // the tokens come from v2/expireallusers
         };
         self.store.save_credentials(&creds)?;
         *self.creds.lock().await = creds.clone();
@@ -612,9 +651,11 @@ impl JioTvClient {
         val.get("exp")?.as_i64()
     }
 
+    /// Renews tokens that are about to expire. Does nothing for a v2 sign-in: as the JioTV app does,
+    /// those are renewed only when JioTV answers 419.
     pub async fn ensure_fresh_tokens(&self) -> Result<(), String> {
         let creds = self.creds.lock().await.clone();
-        if !creds.is_logged_in() {
+        if !creds.is_logged_in() || creds.sign_in_v >= 2 {
             return Ok(());
         }
         let now = Utc::now().timestamp();
@@ -642,6 +683,36 @@ impl JioTvClient {
         Ok(())
     }
 
+    async fn send_refresh(
+        &self,
+        creds: &JioCredentials,
+        v2: bool,
+    ) -> Result<reqwest::Response, String> {
+        let mut req = self
+            .http
+            .post(if v2 {
+                REFRESH_ACCESS_TOKEN_V2_URL
+            } else {
+                REFRESH_ACCESS_TOKEN_URL
+            })
+            .header("devicetype", "phone")
+            .header("versionCode", VERSION_CODE)
+            .header("os", "android")
+            .header("User-Agent", USER_AGENT_OKHTTP)
+            .header("accesstoken", &creds.access_token);
+        if v2 {
+            req = req.header("uniqueId", &creds.unique_id);
+        }
+        req.json(&json!({
+            "appName": APP_NAME,
+            "deviceId": creds.device_id,
+            "refreshToken": creds.refresh_token
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("Refresh accessToken error: {e}"))
+    }
+
     pub async fn refresh_access_token(&self) -> Result<(), String> {
         let started = Utc::now().timestamp();
         let _serial = self.refresh_lock.lock().await;
@@ -654,24 +725,24 @@ impl JioTvClient {
             return Ok(());
         }
 
-        let resp = self
-            .http
-            .post(REFRESH_ACCESS_TOKEN_URL)
-            .header("devicetype", "phone")
-            .header("versionCode", VERSION_CODE)
-            .header("os", "android")
-            .header("Content-Type", "application/json; charset=utf-8")
-            .header("User-Agent", USER_AGENT_OKHTTP)
-            .header("accessToken", &creds.access_token)
-            .json(&json!({
-                "appName": APP_NAME,
-                "deviceId": creds.device_id,
-                "refreshToken": creds.refresh_token
-            }))
-            .send()
-            .await
-            .map_err(|e| format!("Refresh accessToken error: {e}"))?;
-
+        // Tokens from a v2 sign-in are renewed through v2, as the JioTV app does; older ones through v1,
+        // as always. The other one is a fallback of which only success counts: whether the
+        // session is gone is judged by the first reply.
+        let v2_first = creds.sign_in_v >= 2;
+        let mut resp = self.send_refresh(&creds, v2_first).await?;
+        let code = resp.status().as_u16();
+        let try_other = if v2_first {
+            is_missing_or_down(code)
+        } else {
+            !resp.status().is_success()
+        };
+        if try_other {
+            if let Ok(r) = self.send_refresh(&creds, !v2_first).await {
+                if r.status().is_success() {
+                    resp = r;
+                }
+            }
+        }
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().await.unwrap_or_default();
@@ -1118,7 +1189,74 @@ impl JioTvClient {
         Ok(list)
     }
 
+    /// Live stream for `raw_channel_id`: asked for as the player SDK does, then as the JioTV app itself
+    /// does, then with the request mobile plans always played with. When all three are refused
+    /// the first error is reported.
     pub async fn get_live_url(&self, raw_channel_id: &str) -> Result<JioLiveResult, String> {
+        let now_ms = Utc::now().timestamp_millis();
+        let on_now = self
+            .fetch_epg(raw_channel_id, 0)
+            .await
+            .ok()
+            .and_then(|l| l.into_iter().find(|p| p.is_live_at(now_ms)));
+        let srno = on_now.as_ref().and_then(|p| p.srno).unwrap_or(0);
+        let mut first_error = None;
+        for official in [false, true] {
+            let form = if official {
+                official_live_form(raw_channel_id, on_now.as_ref())
+            } else {
+                sdk_live_form(raw_channel_id, on_now.as_ref())
+            };
+            match self
+                .sdk_playback(raw_channel_id, srno, &form, official)
+                .await
+            {
+                Ok(mut live) => {
+                    live.prefer_mpd = official || self.hls_is_refused(raw_channel_id, &live).await;
+                    return Ok(live);
+                }
+                Err(e) => {
+                    tracing::info!("JioTV {raw_channel_id} official={official}: {e}");
+                    if !self.creds.lock().await.is_logged_in() {
+                        return Err(e);
+                    }
+                    first_error.get_or_insert(e);
+                }
+            }
+        }
+        self.forget_sdk_stream(raw_channel_id);
+        self.mobile_live_url(raw_channel_id)
+            .await
+            .map_err(|e| first_error.unwrap_or(e))
+    }
+
+    /// True when the CDN turns down the HLS stream of `live` although there is a Widevine one,
+    /// which is what the JioTV app plays.
+    async fn hls_is_refused(&self, raw_channel_id: &str, live: &JioLiveResult) -> bool {
+        let url = live.select_best_hls(Quality::Auto);
+        if url.is_empty()
+            || live.license_url.is_empty()
+            || live.select_best_mpd(Quality::Auto).is_empty()
+            || live.should_prefer_dash()
+        {
+            return false;
+        }
+        let creds = self.creds.lock().await.clone();
+        let hdnea = Some(live.hdnea.as_str()).filter(|t| !t.is_empty());
+        let headers = self
+            .sdk_stream_headers(&creds, raw_channel_id, hdnea)
+            .unwrap_or_default();
+        match self.http.get(url).headers(headers).send().await {
+            Ok(r) => {
+                self.note_cdn_cookies(r.headers());
+                r.status().is_client_error()
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// The live request that works for JioTV mobile plans (unchanged).
+    async fn mobile_live_url(&self, raw_channel_id: &str) -> Result<JioLiveResult, String> {
         let now = Utc::now();
         let begin = now.format("%Y%m%dT%H%M%S").to_string();
         let srno = now.format("%Y%m%d").to_string();
@@ -1148,7 +1286,174 @@ impl JioTvClient {
             ("begin", begin_ms.to_string()),
             ("end", end_ms.to_string()),
         ];
-        self.call_playback_api(raw_channel_id, &srno_s, &form).await
+        // The player SDK sends this same Catchup form with its own headers.
+        match self.sdk_playback(raw_channel_id, srno, &form, false).await {
+            Ok(r) => Ok(r),
+            Err(e) if e == SESSION_ENDED_MSG || !self.creds.lock().await.is_logged_in() => Err(e),
+            Err(e) => {
+                self.forget_sdk_stream(raw_channel_id);
+                self.call_playback_api(raw_channel_id, &srno_s, &form)
+                    .await
+                    .map_err(|_| e)
+            }
+        }
+    }
+
+    /// `geturl` exactly as the player SDK sends it: `beginsession` once, the player SDK's headers
+    /// (`userId` is the subscriber id) and `form`. On success the channel is marked so the proxy
+    /// sends the SDK headers and cookies for its stream (see `sdk_stream_headers`).
+    async fn sdk_playback(
+        &self,
+        raw_channel_id: &str,
+        srno: i64,
+        form: &[(&str, String)],
+        official: bool,
+    ) -> Result<JioLiveResult, String> {
+        let _ = self.ensure_fresh_tokens().await;
+        let creds = self.creds.lock().await.clone();
+        if !creds.is_logged_in() {
+            return Err("Please sign in to JioTV first.".to_string());
+        }
+        if !self.sdk_session_begun.swap(true, Ordering::AcqRel) {
+            self.sdk_begin_session().await;
+        }
+        let mut resp = self
+            .send_sdk_geturl(&creds, raw_channel_id, form, official)
+            .await?;
+        if resp.status().as_u16() == 419 && self.refresh_access_token().await.is_ok() {
+            let fresh = self.creds.lock().await.clone();
+            resp = self
+                .send_sdk_geturl(&fresh, raw_channel_id, form, official)
+                .await?;
+        }
+        if !self.creds.lock().await.is_logged_in() {
+            return Err(SESSION_ENDED_MSG.to_string());
+        }
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        if !status.is_success() {
+            let msg = format_playback_api_error(status, &text);
+            // For tokens from the older sign-in this may be the sign-in's fault, not the plan's.
+            if creds.sign_in_v < 2 && msg.starts_with("Subscription required") {
+                return Err("JioTV says this channel isn't in your plan. Sign out of JioTV and sign in again, then try it once more.".to_string());
+            }
+            return Err(msg);
+        }
+        let parsed = finish_playback_reply(&text)?;
+        if let Ok(mut m) = self.sdk_streams.lock() {
+            m.insert(raw_channel_id.to_string(), srno);
+        }
+        Ok(parsed)
+    }
+
+    async fn send_sdk_geturl(
+        &self,
+        creds: &JioCredentials,
+        raw_channel_id: &str,
+        form: &[(&str, String)],
+        official: bool,
+    ) -> Result<reqwest::Response, String> {
+        let mut headers = sdk_geturl_headers(creds, raw_channel_id, &Uuid::new_v4().to_string());
+        if official {
+            make_official(&mut headers);
+        }
+        self.http
+            .post(if official {
+                PLAYBACK_OFFICIAL_URL
+            } else {
+                PLAYBACK_URL
+            })
+            .headers(headers)
+            .form(form)
+            .send()
+            .await
+            .map_err(|e| format!("JioTV geturl network error: {e}"))
+    }
+
+    /// The SDK's `beginsession`: its stream headers naming the subscriber. Best effort.
+    async fn sdk_begin_session(&self) {
+        for attempt in 0..2 {
+            let creds = self.creds.lock().await.clone();
+            let mut h = sdk_stream_header_map(&creds, "0", "0");
+            for (k, v) in [
+                ("user-agent", USER_AGENT_OKHTTP),
+                ("userid", creds.crm.as_str()),
+                ("isott", "false"),
+            ] {
+                if let Ok(val) = HeaderValue::from_str(v) {
+                    h.insert(HeaderName::from_static(k), val);
+                }
+            }
+            let code = match self.http.get(BEGIN_SESSION_URL).headers(h).send().await {
+                Ok(r) => r.status().as_u16(),
+                Err(_) => return,
+            };
+            if attempt > 0 || code != 419 || self.refresh_access_token().await.is_err() {
+                return;
+            }
+        }
+    }
+
+    fn forget_sdk_stream(&self, raw_channel_id: &str) {
+        if let Ok(mut m) = self.sdk_streams.lock() {
+            m.remove(raw_channel_id);
+        }
+    }
+
+    /// The SDK headers for every manifest, segment, key and licence request of a stream that
+    /// came from `sdk_playback`: its stream headers, its player User-Agent and the CDN's
+    /// cookies (with `hdnea` as `__hdnea__`). `None` for streams from the mobile request.
+    pub fn sdk_stream_headers(
+        &self,
+        creds: &JioCredentials,
+        channel_id: &str,
+        hdnea: Option<&str>,
+    ) -> Option<HeaderMap> {
+        let srno = *self.sdk_streams.lock().ok()?.get(channel_id)?;
+        let mut h = sdk_stream_header_map(creds, channel_id, &srno.to_string());
+        h.insert(
+            reqwest::header::USER_AGENT,
+            HeaderValue::from_static(USER_AGENT_SDK),
+        );
+        let mut pairs: Vec<String> = Vec::new();
+        let mut stored_hdnea = None;
+        if let Ok(c) = self.sdk_cookies.lock() {
+            for (k, v) in c.iter() {
+                if k == "__hdnea__" {
+                    stored_hdnea = Some(v.clone());
+                } else {
+                    pairs.push(format!("{k}={v}"));
+                }
+            }
+        }
+        if let Some(tok) = hdnea.map(str::to_string).or(stored_hdnea) {
+            pairs.push(format!("__hdnea__={tok}"));
+        }
+        if let Ok(v) = HeaderValue::from_str(&pairs.join("; ")) {
+            if !pairs.is_empty() {
+                h.insert(reqwest::header::COOKIE, v);
+            }
+        }
+        Some(h)
+    }
+
+    /// Keeps every cookie a CDN reply sets, as the player's cookie manager does.
+    pub fn note_cdn_cookies(&self, headers: &HeaderMap) {
+        let Ok(mut c) = self.sdk_cookies.lock() else {
+            return;
+        };
+        for val in headers.get_all(reqwest::header::SET_COOKIE) {
+            if let Some((k, v)) = val
+                .to_str()
+                .ok()
+                .and_then(|s| s.split(';').next())
+                .and_then(|p| p.trim().split_once('='))
+            {
+                if !k.trim().is_empty() {
+                    c.insert(k.trim().to_string(), v.to_string());
+                }
+            }
+        }
     }
 
     async fn call_playback_api(
@@ -1178,34 +1483,7 @@ impl JioTvClient {
         if !status.is_success() {
             return Err(format_playback_api_error(status, &text));
         }
-
-        let v: Value =
-            serde_json::from_str(&text).map_err(|e| format!("Invalid playback JSON: {e}"))?;
-        let mut parsed = parse_live_url_output(&v);
-
-        if parsed.hdnea.is_empty() {
-            parsed.hdnea = extract_hdnea(&parsed.hls_bitrates.auto)
-                .or_else(|| extract_hdnea(&parsed.mpd_result))
-                .or_else(|| extract_hdnea(&parsed.result_url))
-                .unwrap_or_default();
-        }
-
-        if !parsed.hdnea.is_empty() {
-            let tok = parsed.hdnea.clone();
-            append_hdnea_inplace(&mut parsed.hls_bitrates.auto, &tok);
-            append_hdnea_inplace(&mut parsed.hls_bitrates.high, &tok);
-            append_hdnea_inplace(&mut parsed.hls_bitrates.medium, &tok);
-            append_hdnea_inplace(&mut parsed.hls_bitrates.low, &tok);
-            append_hdnea_inplace(&mut parsed.result_url, &tok);
-            append_hdnea_inplace(&mut parsed.mpd_result, &tok);
-            append_hdnea_inplace(&mut parsed.mpd_bitrates.auto, &tok);
-            append_hdnea_inplace(&mut parsed.mpd_bitrates.high, &tok);
-            append_hdnea_inplace(&mut parsed.mpd_bitrates.medium, &tok);
-            append_hdnea_inplace(&mut parsed.mpd_bitrates.low, &tok);
-            append_hdnea_inplace(&mut parsed.license_url, &tok);
-        }
-
-        Ok(parsed)
+        finish_playback_reply(&text)
     }
 
     async fn send_geturl(
@@ -1235,6 +1513,182 @@ impl JioTvClient {
     }
 }
 
+/// A `geturl` reply as a `JioLiveResult`, with the `__hdnea__` token appended to every URL.
+fn finish_playback_reply(text: &str) -> Result<JioLiveResult, String> {
+    let v: Value = serde_json::from_str(text).map_err(|e| format!("Invalid playback JSON: {e}"))?;
+    // JioTV's placeholder (".../Sony_PayWall/...", which is a 404): how `v1/geturl` says the plan
+    // doesn't include the channel.
+    if [&v["result"], &v["mpd"]["result"]].iter().any(|u| {
+        u.as_str()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .contains("paywall")
+    }) {
+        return Err(SUBSCRIPTION_REQUIRED_MSG.to_string());
+    }
+    let mut parsed = parse_live_url_output(&v);
+    if parsed.hdnea.is_empty() {
+        parsed.hdnea = extract_hdnea(&parsed.hls_bitrates.auto)
+            .or_else(|| extract_hdnea(&parsed.mpd_result))
+            .or_else(|| extract_hdnea(&parsed.result_url))
+            .unwrap_or_default();
+    }
+
+    if !parsed.hdnea.is_empty() {
+        let tok = parsed.hdnea.clone();
+        append_hdnea_inplace(&mut parsed.hls_bitrates.auto, &tok);
+        append_hdnea_inplace(&mut parsed.hls_bitrates.high, &tok);
+        append_hdnea_inplace(&mut parsed.hls_bitrates.medium, &tok);
+        append_hdnea_inplace(&mut parsed.hls_bitrates.low, &tok);
+        append_hdnea_inplace(&mut parsed.result_url, &tok);
+        append_hdnea_inplace(&mut parsed.mpd_result, &tok);
+        append_hdnea_inplace(&mut parsed.mpd_bitrates.auto, &tok);
+        append_hdnea_inplace(&mut parsed.mpd_bitrates.high, &tok);
+        append_hdnea_inplace(&mut parsed.mpd_bitrates.medium, &tok);
+        append_hdnea_inplace(&mut parsed.mpd_bitrates.low, &tok);
+        append_hdnea_inplace(&mut parsed.license_url, &tok);
+    }
+
+    Ok(parsed)
+}
+
+/// Header map from `pairs`, keeping empty values (the SDK sends some) and skipping invalid ones.
+fn header_map(pairs: &[(&str, &str)]) -> HeaderMap {
+    let mut h = HeaderMap::new();
+    for (k, v) in pairs {
+        if let (Ok(name), Ok(val)) = (
+            HeaderName::from_bytes(k.as_bytes()),
+            HeaderValue::from_str(v),
+        ) {
+            h.insert(name, val);
+        }
+    }
+    h
+}
+
+/// The player SDK's `geturl` headers.
+pub fn sdk_geturl_headers(creds: &JioCredentials, channel_id: &str, sid: &str) -> HeaderMap {
+    let lb = if creds.lb_cookie.is_empty() {
+        "1"
+    } else {
+        creds.lb_cookie.as_str()
+    };
+    header_map(&[
+        ("user-agent", USER_AGENT_OKHTTP),
+        ("appkey", APP_KEY),
+        ("devicetype", "phone"),
+        ("os", "android"),
+        ("deviceId", &creds.device_id),
+        ("versionCode", VERSION_CODE),
+        ("osVersion", SDK_OS_VERSION),
+        ("isott", "false"),
+        ("dm", SDK_DEVICE_MODEL),
+        ("x-platform", "android_mobile"),
+        ("uniqueId", &creds.unique_id),
+        ("usergroup", USER_GROUP),
+        ("languageId", "6"),
+        ("userId", &creds.crm),
+        ("sid", sid),
+        ("crmid", &creds.crm),
+        ("channel_id", channel_id),
+        ("langid", ""),
+        ("camid", ""),
+        ("accesstoken", &creds.access_token),
+        ("ssotoken", &creds.sso_token),
+        ("subscriberId", &creds.crm),
+        ("lbcookie", lb),
+    ])
+}
+
+/// The app's headers on every stream request (`userId` is the uid).
+pub fn sdk_stream_header_map(creds: &JioCredentials, channel_id: &str, srno: &str) -> HeaderMap {
+    let lb = if creds.lb_cookie.is_empty() {
+        "1"
+    } else {
+        creds.lb_cookie.as_str()
+    };
+    header_map(&[
+        ("uniqueId", &creds.unique_id),
+        ("ssotoken", &creds.sso_token),
+        ("accesstoken", &creds.access_token),
+        ("subscriberId", &creds.crm),
+        ("deviceId", &creds.device_id),
+        ("userId", &creds.uid),
+        ("os", "android"),
+        ("devicetype", "phone"),
+        ("appkey", APP_KEY),
+        ("appName", APP_NAME),
+        ("versioncode", VERSION_CODE),
+        ("osVersion", SDK_OS_VERSION),
+        ("x-platform", "android"),
+        ("usergroup", USER_GROUP),
+        ("lbcookie", lb),
+        ("channelid", channel_id),
+        ("srno", srno),
+        ("crmid", &creds.crm),
+    ])
+}
+
+/// The player SDK's live `Seek` form naming `program` (the one on now; `None`: programId 0).
+pub fn sdk_live_form(
+    raw_channel_id: &str,
+    program: Option<&EpgProgram>,
+) -> Vec<(&'static str, String)> {
+    let srno = program.and_then(|p| p.srno).unwrap_or(0).to_string();
+    let showtime = program
+        .map(|p| p.showtime.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("000000")
+        .replace(':', "");
+    let short: String = srno
+        .chars()
+        .take(srno.chars().count().saturating_sub(6))
+        .collect();
+    vec![
+        ("stream_type", "Seek".to_string()),
+        ("channel_id", raw_channel_id.to_string()),
+        ("programId", srno.clone()),
+        ("showtime", showtime),
+        ("srno", format!("20{short}")),
+        ("begin", String::new()),
+        ("end", String::new()),
+    ]
+}
+
+/// Turns the SDK's `geturl` headers into the JioTV app's own: no SSO token, no platform.
+fn make_official(h: &mut HeaderMap) {
+    h.remove("ssotoken");
+    h.remove("x-platform");
+    h.insert(
+        "versioncode",
+        HeaderValue::from_static(OFFICIAL_VERSION_CODE),
+    );
+}
+
+/// The JioTV app's own live form: no showtime, and the programme's times in GMT.
+fn official_live_form(
+    raw_channel_id: &str,
+    program: Option<&EpgProgram>,
+) -> Vec<(&'static str, String)> {
+    let gmt = |ms: Option<i64>| {
+        ms.and_then(chrono::DateTime::from_timestamp_millis)
+            .map(|t| t.format("%Y%m%dT%H%M%S").to_string())
+            .unwrap_or_default()
+    };
+    sdk_live_form(raw_channel_id, program)
+        .into_iter()
+        .filter(|(k, _)| *k != "showtime")
+        .map(|(k, v)| match k {
+            "begin" => (k, gmt(program.map(|p| p.start_ms))),
+            "end" => (k, gmt(program.map(|p| p.end_ms))),
+            _ => (k, v),
+        })
+        .collect()
+}
+
+/// JioTV says the signed-in number has no plan with this channel.
+const SUBSCRIPTION_REQUIRED_MSG: &str = "Subscription required: This channel needs a JioTV premium plan, and the number you signed in with doesn't have one.";
+
 pub const SESSION_ENDED_MSG: &str =
     "You were signed out of JioTV because your account was used on another device. Sign in again to keep watching.";
 
@@ -1252,13 +1706,96 @@ fn short_error_body(body: &str) -> String {
     format!(": {short}")
 }
 
+/// A plain sentence for a failed sign-in call (`sending`: sending the code, else checking it),
+/// never the raw reply: JioTV answers with JSON like `{"code":1002,"message":"Please login with a
+/// Jio phone number"}`, or an HTML page when it is down.
+fn sign_in_error(sending: bool, status: u16, body: &str) -> String {
+    let v: Option<Value> = serde_json::from_str(body).ok();
+    let code = v.as_ref().and_then(|v| v.get("code")).map(|c| match c {
+        Value::String(s) => s.trim().to_string(),
+        other => other.to_string(),
+    });
+    let msg = v
+        .as_ref()
+        .and_then(|v| v.get("message"))
+        .and_then(|m| m.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let low = msg.to_lowercase();
+    let wrong_code = "That code is wrong or has expired. Check the SMS, or send a new code.";
+    if code.as_deref() == Some("1002") || low.contains("jio phone") || low.contains("jio number") {
+        "JioTV only signs in Jio mobile numbers, not JioFiber landlines or other networks."
+            .to_string()
+    } else if status == 429 {
+        "Too many tries. Wait a few minutes, then try again.".to_string()
+    } else if (500..=599).contains(&status) {
+        format!(
+            "JioTV's sign-in isn't responding right now (error {status}). Try again in a minute."
+        )
+    } else if !sending
+        && ["otp", "invalid", "incorrect", "expired"]
+            .iter()
+            .any(|w| low.contains(w))
+    {
+        wrong_code.to_string()
+    } else if !msg.is_empty() && !msg.starts_with('<') {
+        let mut t: String = msg.chars().take(140).collect();
+        if let Some(first) = t.chars().next() {
+            t = first.to_uppercase().collect::<String>() + &t[first.len_utf8()..];
+        }
+        if !t.ends_with('.') {
+            t.push('.');
+        }
+        t
+    } else if !sending && (400..=401).contains(&status) {
+        wrong_code.to_string()
+    } else if sending {
+        format!("Couldn't send the code (error {status}). Try again.")
+    } else {
+        format!("Couldn't check the code (error {status}). Try again.")
+    }
+}
+
+#[cfg(test)]
+mod sign_in_error_tests {
+    use super::sign_in_error;
+
+    #[test]
+    fn sign_in_errors_are_plain_sentences() {
+        assert_eq!(
+            sign_in_error(
+                true,
+                400,
+                r#"{"code":1002,"message":"Please login with a Jio phone number"}"#
+            ),
+            "JioTV only signs in Jio mobile numbers, not JioFiber landlines or other networks."
+        );
+        assert_eq!(
+            sign_in_error(false, 400, r#"{"code":1003,"message":"Invalid OTP"}"#),
+            "That code is wrong or has expired. Check the SMS, or send a new code."
+        );
+        assert_eq!(
+            sign_in_error(true, 403, r#"{"message":"number blocked"}"#),
+            "Number blocked."
+        );
+        assert_eq!(
+            sign_in_error(true, 503, "<html>down</html>"),
+            "JioTV's sign-in isn't responding right now (error 503). Try again in a minute."
+        );
+        assert_eq!(
+            sign_in_error(true, 400, "<html>x</html>"),
+            "Couldn't send the code (error 400). Try again."
+        );
+    }
+}
+
 fn format_playback_api_error(status: reqwest::StatusCode, body: &str) -> String {
     if let Ok(v) = serde_json::from_str::<Value>(body) {
         let code = v.get("code").and_then(|c| c.as_i64());
         let msg = v.get("message").and_then(|m| m.as_str()).unwrap_or("");
         if code == Some(3012) || msg.to_ascii_lowercase().contains("no eligible plans") {
-            return "Subscription required: This JioTV channel is not included in your active Jio plan."
-                .to_string();
+            return SUBSCRIPTION_REQUIRED_MSG.to_string();
         }
         if !msg.is_empty() {
             return format!("JioTV playback unavailable ({status}): {msg}");
@@ -1411,6 +1948,7 @@ fn parse_live_url_output(v: &Value) -> JioLiveResult {
             .unwrap_or("")
             .to_string(),
         hdnea: String::new(),
+        prefer_mpd: false,
     }
 }
 
@@ -1600,6 +2138,7 @@ mod tests {
             is_drm: true,
             algo_name: String::new(),
             hdnea: String::new(),
+            prefer_mpd: false,
         };
         assert!(res.should_prefer_dash());
     }
@@ -1618,8 +2157,22 @@ mod tests {
             is_drm: true,
             algo_name: "timesplay".into(),
             hdnea: String::new(),
+            prefer_mpd: false,
         };
         assert!(res.should_prefer_dash());
+    }
+
+    #[test]
+    fn a_refused_hls_stream_gives_way_to_widevine() {
+        let mut live = parse_live_url_output(&json!({
+            "result": "https://c/bpk-tv/x/index.m3u8",
+            "mpd": {"result": "https://c/bpk-tv/x/index.mpd", "key": "https://k/lic"}
+        }));
+        assert!(!live.should_prefer_dash());
+        live.prefer_mpd = true;
+        assert!(live.should_prefer_dash());
+        live.license_url.clear();
+        assert!(!live.should_prefer_dash());
     }
 
     #[test]
@@ -1646,6 +2199,16 @@ mod tests {
         );
         assert!(msg.contains("Subscription required"));
         assert!(!msg.contains("3012"));
+    }
+
+    #[test]
+    fn paywall_placeholder_means_not_in_the_plan() {
+        let err = finish_playback_reply(
+            r#"{"result":"https://c/bpk-tv/Sony_PayWall/Fallback/index.m3u8?a=1"}"#,
+        )
+        .unwrap_err();
+        assert_eq!(err, SUBSCRIPTION_REQUIRED_MSG);
+        assert!(finish_playback_reply(r#"{"result":"https://c/bpk-tv/x/index.m3u8"}"#).is_ok());
     }
 
     #[test]
@@ -1759,4 +2322,95 @@ fn parse_epg_json(v: &Value, raw_channel_id: &str) -> Vec<EpgProgram> {
     }
     list.sort_by_key(|p| p.start_ms);
     list
+}
+
+#[cfg(test)]
+mod sdk_tests {
+    use super::*;
+
+    fn creds() -> JioCredentials {
+        JioCredentials {
+            sso_token: "sso".into(),
+            unique_id: "uniq".into(),
+            crm: "crm".into(),
+            uid: "uid".into(),
+            access_token: "at".into(),
+            device_id: "dev".into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn live_form_names_the_programme_on_now() {
+        let p = EpgProgram {
+            srno: Some(251225183000123),
+            channel_id: "jio:144".into(),
+            title: "News".into(),
+            description: String::new(),
+            showtime: "18:30:00".into(),
+            start_ms: 0,
+            end_ms: 1,
+            is_catchup_available: false,
+        };
+        let f = sdk_live_form("144", Some(&p));
+        let q: Vec<String> = f.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        assert_eq!(
+            q.join("&"),
+            "stream_type=Seek&channel_id=144&programId=251225183000123&showtime=183000&srno=20251225183&begin=&end="
+        );
+        let blank = sdk_live_form("144", None);
+        assert_eq!(blank[2].1, "0");
+        assert_eq!(blank[3].1, "000000");
+        assert_eq!(blank[4].1, "20");
+
+        let p = EpgProgram {
+            start_ms: 9_000_000,
+            end_ms: 11_000_000,
+            ..p
+        };
+        let q: Vec<String> = official_live_form("144", Some(&p))
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect();
+        assert_eq!(
+            q.join("&"),
+            "stream_type=Seek&channel_id=144&programId=251225183000123&srno=20251225183&begin=19700101T023000&end=19700101T030320"
+        );
+    }
+
+    #[test]
+    fn official_request_sends_the_access_token_only() {
+        let mut h = sdk_geturl_headers(&creds(), "144", "sid1");
+        make_official(&mut h);
+        assert_eq!(h["accesstoken"], "at");
+        assert!(h.get("ssotoken").is_none());
+        assert!(h.get("x-platform").is_none());
+        assert_eq!(h["versioncode"], OFFICIAL_VERSION_CODE);
+        assert_eq!(h["userid"], "crm");
+    }
+
+    #[test]
+    fn older_saved_sign_ins_still_load() {
+        let mut v = serde_json::to_value(creds()).unwrap();
+        v.as_object_mut().unwrap().remove("sign_in_v");
+        let c: JioCredentials = serde_json::from_value(v).unwrap();
+        assert_eq!(c.sign_in_v, 0);
+        assert!(c.is_logged_in());
+    }
+
+    #[test]
+    fn geturl_names_the_subscriber_and_streams_name_the_uid() {
+        let h = sdk_geturl_headers(&creds(), "144", "sid1");
+        assert_eq!(h["userid"], "crm");
+        assert_eq!(h["x-platform"], "android_mobile");
+        assert_eq!(h["channel_id"], "144");
+        assert_eq!(h["camid"], "");
+        assert!(h.get("usertype").is_none());
+        assert!(h.get("srno").is_none());
+        let s = sdk_stream_header_map(&creds(), "144", "251225183000123");
+        assert_eq!(s["userid"], "uid");
+        assert_eq!(s["srno"], "251225183000123");
+        assert_eq!(s["x-platform"], "android");
+        assert_eq!(s["lbcookie"], "1");
+    }
 }

@@ -1420,6 +1420,8 @@ pub fn render_sign_in_screen(
             for ev in &i.events {
                 match ev {
                     egui::Event::Text(t) | egui::Event::Paste(t) => {
+                        let t = t.trim();
+                        let t = t.strip_prefix("+91").unwrap_or(t);
                         keys.extend(t.chars().filter(|c| c.is_ascii_digit()).map(Key::Digit));
                     }
                     egui::Event::Key {
@@ -1469,7 +1471,7 @@ pub fn render_sign_in_screen(
                             .color(TEXT2),
                     );
                     ui.add_space(SP_M);
-                    let h1 = if otp_sent { "Enter your code" } else { "Sign in with your mobile" };
+                    let h1 = if otp_sent { "Enter your code" } else { "Sign in with your Jio number" };
                     ui.add(
                         egui::Label::new(
                             RichText::new(h1)
@@ -1486,7 +1488,7 @@ pub fn render_sign_in_screen(
                             format_phone(phone_input)
                         )
                     } else {
-                        "Use the Jio number linked to your subscription. We'll text you a one-time code."
+                        "Use the Jio mobile number your plan is on. JioFiber landline numbers don't work here."
                             .to_string()
                     };
                     ui.add(egui::Label::new(RichText::new(body).size(FS_BODY + 2.5).color(TEXT2)).wrap());
@@ -1557,7 +1559,9 @@ pub fn render_sign_in_screen(
     for k in &keys {
         match *k {
             Key::Digit(c) => {
-                if target.len() < max {
+                // The field shows +91; a leading 0 isn't part of the number.
+                let leading_zero = !otp_sent && c == '0' && target.is_empty();
+                if target.len() < max && !leading_zero {
                     target.push(c);
                 }
                 last_digit = Some(c);
@@ -1619,7 +1623,7 @@ fn sign_in_card(
             ui.spacing_mut().item_spacing.y = 0.0;
 
             if !otp_sent {
-                ui.label(RichText::new("Mobile number").size(FS_BODY).strong().family(semibold()).color(TEXT2));
+                ui.label(RichText::new("Jio mobile number").size(FS_BODY).strong().family(semibold()).color(TEXT2));
                 ui.add_space(SP_S + 2.0);
                 phone_field(ui, inner_w, phone_input, now);
                 ui.add_space(SP_S);

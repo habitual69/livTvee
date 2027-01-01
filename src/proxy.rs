@@ -723,28 +723,37 @@ async fn fetch_jio_cdn(
     range: Option<&str>,
     include_auth_headers: bool,
 ) -> Result<JioCdnResp, String> {
-    let mut base_headers = if include_auth_headers {
-        let creds = state.jiotv.credentials().await;
-        state.jiotv.build_auth_headers(&creds, channel_id, "")
+    let cached_hdnea = state.get_hdnea(channel_id).await;
+    let effective_hdnea = cached_hdnea.or_else(|| extract_hdnea(url));
+    let creds = state.jiotv.credentials().await;
+    // A stream from the player SDK request gets the SDK headers and cookies on every request.
+    let sdk_headers =
+        state
+            .jiotv
+            .sdk_stream_headers(&creds, channel_id, effective_hdnea.as_deref());
+    let sdk = sdk_headers.is_some();
+    let mut base_headers = if let Some(h) = sdk_headers {
+        h
     } else {
-        reqwest::header::HeaderMap::new()
+        let mut h = if include_auth_headers {
+            state.jiotv.build_auth_headers(&creds, channel_id, "")
+        } else {
+            reqwest::header::HeaderMap::new()
+        };
+        h.insert(
+            reqwest::header::USER_AGENT,
+            HeaderValue::from_static(USER_AGENT_PLAYTV),
+        );
+        if let Some(tok) = &effective_hdnea {
+            if let Ok(hv) = HeaderValue::from_str(&format!("__hdnea__={tok}")) {
+                h.insert(reqwest::header::COOKIE, hv);
+            }
+        }
+        h
     };
-    base_headers.insert(
-        reqwest::header::USER_AGENT,
-        HeaderValue::from_static(USER_AGENT_PLAYTV),
-    );
     if let Some(r) = range {
         if let Ok(hv) = HeaderValue::from_str(r) {
             base_headers.insert(reqwest::header::RANGE, hv);
-        }
-    }
-
-    let cached_hdnea = state.get_hdnea(channel_id).await;
-    let effective_hdnea = cached_hdnea.or_else(|| extract_hdnea(url));
-
-    if let Some(tok) = &effective_hdnea {
-        if let Ok(hv) = HeaderValue::from_str(&format!("__hdnea__={tok}")) {
-            base_headers.insert(reqwest::header::COOKIE, hv);
         }
     }
 
@@ -787,6 +796,9 @@ async fn fetch_jio_cdn(
                     .map(|s| s.to_string());
                 if let Some(tok) = extract_hdnea_from_headers(resp.headers()) {
                     state.set_hdnea(channel_id, tok).await;
+                }
+                if sdk {
+                    state.jiotv.note_cdn_cookies(resp.headers());
                 }
                 match resp.bytes().await {
                     Ok(bytes) => {
@@ -1470,21 +1482,32 @@ async fn hls_key_handler(State(state): State<ProxyState>, Path(id): Path<String>
                     let mut last_err = String::new();
                     for attempt in 0..3 {
                         let creds = state.jiotv.credentials().await;
-                        let mut headers =
-                            state
-                                .jiotv
-                                .build_auth_headers(&creds, channel_id, "230203144000");
-                        headers.insert(
-                            reqwest::header::USER_AGENT,
-                            HeaderValue::from_static(USER_AGENT_PLAYTV),
-                        );
+                        let sdk_tok = state.get_hdnea(channel_id).await;
+                        let mut headers = state
+                            .jiotv
+                            .sdk_stream_headers(&creds, channel_id, sdk_tok.as_deref())
+                            .unwrap_or_else(|| {
+                                let mut h = state.jiotv.build_auth_headers(
+                                    &creds,
+                                    channel_id,
+                                    "230203144000",
+                                );
+                                h.insert(
+                                    reqwest::header::USER_AGENT,
+                                    HeaderValue::from_static(USER_AGENT_PLAYTV),
+                                );
+                                h
+                            });
                         if let Some(tok) = state
                             .get_hdnea(channel_id)
                             .await
                             .or_else(|| extract_hdnea(&target_url))
                         {
                             if let Ok(hv) = HeaderValue::from_str(&format!("__hdnea__={tok}")) {
-                                headers.insert(reqwest::header::COOKIE, hv);
+                                // SDK-way headers already carry the CDN cookies with it.
+                                if !headers.contains_key(reqwest::header::COOKIE) {
+                                    headers.insert(reqwest::header::COOKIE, hv);
+                                }
                             }
                         }
                         if attempt >= 1 {
@@ -2306,6 +2329,18 @@ async fn drm_license_handler(
             }
 
             let build_lic_headers = |creds: &crate::models::JioCredentials| {
+                // A stream from the player SDK request: its headers and cookies, as the SDK player sends them.
+                if let Some(mut h) =
+                    state
+                        .jiotv
+                        .sdk_stream_headers(creds, &channel_id, cached_hdnea.as_deref())
+                {
+                    h.insert(
+                        reqwest::header::CONTENT_TYPE,
+                        HeaderValue::from_static("application/octet-stream"),
+                    );
+                    return h;
+                }
                 let srno = Utc::now().format("%y%m%d%H%M%S000").to_string();
                 let mut headers = state.jiotv.build_auth_headers(creds, &channel_id, &srno);
                 headers.insert(

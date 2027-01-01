@@ -11,14 +11,14 @@ use crate::store::AppStore;
 use crate::theme::{
     ambient_backdrop_shape, apply_shadcn_theme, bold, country_full_name, draw_animated_tv_loader,
     draw_brand_mark, draw_channel_logo_tile, draw_country_flag_badge, draw_country_flag_icon,
-    draw_hd_badge, draw_icon_at, draw_live_badge, draw_progress_bar, draw_shadcn_badge, ease_out,
-    fluid, focus_amount, paint_artwork_wash, paint_focus_lift, paint_glass, paint_glow_field,
-    paint_specular, paint_square_artwork_tile, press_amount, press_rect, provider_subtitle,
-    section_header, semibold, spring, system_prefs, tracking, truncate_text, Icon, ACCENT, AMBER,
-    BG, BG_OVER_ACRYLIC, BORDER_SUBTLE, CARD, CONTENT_MAX_W, DEFAULT_WASH, DIM, DIVIDER, FS_BODY,
-    FS_DISPLAY, FS_MICRO, FS_SMALL, FS_TITLE, GREEN, INK, LIVE_RED, MUTED, POPOVER, PRIMARY, R_L,
-    R_M, SECONDARY, SP_2XL, SP_L, SP_M, SP_S, SP_XL, SP_XS, SURFACE, SURFACE2, SURFACE_BRIGHT,
-    SURFACE_LOW, SURFACE_LOWEST, TEXT, TEXT2,
+    draw_hd_badge, draw_icon_at, draw_live_badge, draw_premium_badge, draw_progress_bar,
+    draw_shadcn_badge, ease_out, fluid, focus_amount, paint_artwork_wash, paint_focus_lift,
+    paint_glass, paint_glow_field, paint_specular, paint_square_artwork_tile, press_amount,
+    press_rect, provider_subtitle, section_header, semibold, spring, system_prefs, tracking,
+    truncate_text, Icon, ACCENT, AMBER, BG, BG_OVER_ACRYLIC, BORDER_SUBTLE, CARD, CONTENT_MAX_W,
+    DEFAULT_WASH, DIM, DIVIDER, FS_BODY, FS_DISPLAY, FS_MICRO, FS_SMALL, FS_TITLE, GREEN, INK,
+    LIVE_RED, MUTED, POPOVER, PRIMARY, R_L, R_M, SECONDARY, SP_2XL, SP_L, SP_M, SP_S, SP_XL, SP_XS,
+    SURFACE, SURFACE2, SURFACE_BRIGHT, SURFACE_LOW, SURFACE_LOWEST, TEXT, TEXT2,
 };
 use crate::ui_guide::{
     collect_upcoming_programs, epg_cache_key, fit_galley, format_time_range, render_guide_screen,
@@ -2380,6 +2380,9 @@ impl LivTveeApp {
             if hero.is_drm {
                 draw_shadcn_badge(ui, "DRM", AMBER);
             }
+            if hero.requires_subscription {
+                draw_premium_badge(ui);
+            }
         });
 
         iui.add_space(SP_M);
@@ -3485,6 +3488,9 @@ impl LivTveeApp {
             if ch.is_drm {
                 draw_shadcn_badge(ui, "DRM", AMBER);
             }
+            if ch.requires_subscription {
+                draw_premium_badge(ui);
+            }
         });
         clamped_label_family(&mut mui, &ch.name, 20.0, TEXT, 2, bold());
         mui.add(
@@ -4057,6 +4063,9 @@ impl LivTveeApp {
             }
             if ch.is_drm {
                 draw_shadcn_badge(ui, "DRM", AMBER);
+            }
+            if ch.requires_subscription {
+                draw_premium_badge(ui);
             }
             if let Some(rep) = self.proxy.quality_report(&ch.id) {
                 let (badge, color, tip, _) = quality_summary(&rep);
@@ -7405,6 +7414,9 @@ fn draw_square_channel_card_inner(
         } else if ch.is_drm {
             draw_shadcn_badge(ui, "DRM", AMBER);
         }
+        if ch.requires_subscription {
+            draw_premium_badge(ui);
+        }
     });
 
     // Hover play orb, bottom-right
@@ -8223,6 +8235,9 @@ fn draw_channel_row(
         }
         if ch.is_drm {
             draw_shadcn_badge(ui, "DRM", AMBER);
+        }
+        if ch.requires_subscription {
+            draw_premium_badge(ui);
         }
         // Category tag, unless the list is already grouped under category headings
         let group = ch.group.trim();
